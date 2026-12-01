@@ -900,6 +900,10 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 					return
 				}
 			}
+			if msg := ppskSSIDError(in); msg != "" {
+				writeEnvelope(w, -33235, msg, nil)
+				return
+			}
 			// Issue #90: the controller stores vlanId 0 for an untagged SSID,
 			// whatever the request carried.
 			if vlanEnable, _ := in["vlanEnable"].(bool); !vlanEnable {
@@ -937,6 +941,10 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 		default: // PATCH
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
+			if msg := ppskSSIDError(in); msg != "" {
+				writeEnvelope(w, -33235, msg, nil)
+				return
+			}
 			in["id"] = id
 			ssids[id] = in
 			writeEnvelope(w, 0, "", in)
@@ -3021,6 +3029,124 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 		_ = json.NewEncoder(w).Encode(fwSchedules)
 	})
 
+	// PPSK profiles, on the Open API (shapes from TP-Link's published spec;
+	// only the list GET is confirmed on hardware). Two spec facts the mock
+	// enforces: modify is POST and replaces the whole profile, so every entry
+	// must carry its psk; and the detail GET returns keys in plaintext, which
+	// the test asserts never reach state.
+	ppskProfiles := map[string]map[string]any{}
+	ppskNext := 1
+	ppskAuth := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("Authorization") != "AccessToken=oa-token" {
+			writeEnvelope(w, -44116, "Open API Authorized failed", nil)
+			return false
+		}
+		return true
+	}
+	ppskValid := func(in map[string]any) bool {
+		name, _ := in["profileName"].(string)
+		list, _ := in["ppsk"].([]any)
+		if name == "" || len(list) == 0 {
+			return false
+		}
+		for _, e := range list {
+			m, _ := e.(map[string]any)
+			n, _ := m["name"].(string)
+			k, _ := m["psk"].(string)
+			if n == "" || len(k) < 8 || len(k) > 63 {
+				return false
+			}
+		}
+		return true
+	}
+	mux.HandleFunc("/openapi/v1/abc123/sites/site-1/ppsk-profiles", func(w http.ResponseWriter, r *http.Request) {
+		if !ppskAuth(w, r) {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method != http.MethodGet {
+			// DELETE here removes every profile on the site.
+			t.Errorf("unexpected %s on the ppsk-profiles collection", r.Method)
+			writeEnvelope(w, -1600, "Unsupported request path.", nil)
+			return
+		}
+		data := make([]map[string]any, 0, len(ppskProfiles))
+		for id, p := range ppskProfiles {
+			data = append(data, map[string]any{"id": id, "profileName": p["profileName"], "ssid": []any{}})
+		}
+		writeEnvelope(w, 0, "", data)
+	})
+	mux.HandleFunc("/openapi/v2/abc123/sites/site-1/ppsk-profile", func(w http.ResponseWriter, r *http.Request) {
+		if !ppskAuth(w, r) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeEnvelope(w, -1600, "Unsupported request path.", nil)
+			return
+		}
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if auto, ok := in["autoCreatePsks"].(bool); !ok || auto || !ppskValid(in) {
+			writeEnvelope(w, -1001, "Invalid request parameters.", nil)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		id := fmt.Sprintf("ppsk-%d", ppskNext)
+		ppskNext++
+		delete(in, "autoCreatePsks")
+		in["type"] = float64(0)
+		in["expiration"] = map[string]any{"type": float64(0)}
+		ppskProfiles[id] = in
+		writeEnvelope(w, 0, "", map[string]any{"id": id})
+	})
+	mux.HandleFunc("/openapi/v1/abc123/sites/site-1/ppsk-profile/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !ppskAuth(w, r) {
+			return
+		}
+		id := r.PathValue("id")
+		mu.Lock()
+		defer mu.Unlock()
+		cur, ok := ppskProfiles[id]
+		if !ok {
+			writeEnvelope(w, -1001, "Invalid request parameters.", nil)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			out := map[string]any{"id": id, "ssid": []any{}, "resource": float64(0)}
+			for k, v := range cur {
+				out[k] = v
+			}
+			writeEnvelope(w, 0, "", out)
+		case http.MethodPost: // modify replaces the whole profile
+			var in map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if !ppskValid(in) {
+				writeEnvelope(w, -1001, "Invalid request parameters.", nil)
+				return
+			}
+			for _, k := range []string{"id", "ssid", "resource"} {
+				if _, leaked := in[k]; leaked {
+					t.Errorf("ppsk modify sent read-only key %q", k)
+				}
+			}
+			ppskProfiles[id] = in
+			writeEnvelope(w, 0, "", nil)
+		case http.MethodDelete:
+			delete(ppskProfiles, id)
+			writeEnvelope(w, 0, "", nil)
+		default:
+			writeEnvelope(w, -1600, "Unsupported request path.", nil)
+		}
+	})
+	mux.HandleFunc("/debug/ppsk", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = json.NewEncoder(w).Encode(ppskProfiles)
+	})
+
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
@@ -3062,6 +3188,24 @@ func toInt(v any) int {
 		return int(i)
 	}
 	return 0
+}
+
+// ppskSSIDError checks a security=4 (PPSK without RADIUS) SSID the way TP-Link's
+// Open API spec documents: it needs a profile, and refuses WPA3-SAE (-33235).
+// The profile requirement's error code is not documented; -33235 stands in.
+func ppskSSIDError(in map[string]any) string {
+	if toInt(in["security"]) != 4 {
+		return ""
+	}
+	pp, _ := in["ppskSetting"].(map[string]any)
+	if id, _ := pp["ppskProfileId"].(string); id == "" {
+		return "ppskProfileId should not be null"
+	}
+	ps, _ := in["pskSetting"].(map[string]any)
+	if toInt(ps["versionPsk"]) == 4 {
+		return "PPSK without RADIUS do not support WPA Mode with WPA3-SAE"
+	}
+	return ""
 }
 
 func writeEnvelope(w http.ResponseWriter, code int, msg string, result any) {

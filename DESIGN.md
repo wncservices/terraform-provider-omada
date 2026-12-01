@@ -205,8 +205,8 @@ These are enforced by tests and/or matter for safety. Read before touching the
 relevant resource.
 
 - **Secrets the controller returns in plaintext are never read back.** The SSID
-  list returns the WiFi `psk` in plaintext and RADIUS profiles return
-  `authServer[].radiusPwd` the same way, so neither is ever decoded into state
+  list returns the WiFi `psk` in plaintext, RADIUS profiles return
+  `authServer[].radiusPwd` the same way, and PPSK profiles every `ppsk[].psk`, so none is ever decoded into state
   from the API, and updates preserve the stored value when a new one isn't
   supplied (`pskSetting` deep-merge; `carryRadiusSecrets`).
 - **Not reading a secret back is only half the job.** Terraform persists
@@ -380,7 +380,7 @@ preserved via read-modify-write.
 | `omada_mdns_reflector` | CRUD | live | |
 | `omada_mdns_profile` | CRUD | live, see §5.3 | separate collection (`/setting/profiles/mdns`) from the reflector rules; controller caps custom profiles per site (5 on dev hardware), reported as `mdnsCustomMaxProfileNum` |
 | `omada_port_profile` | CRUD | live · subset | STP block deep-merged; on v5, create fills in five fields v5.15 will not leave null |
-| `omada_wireless_network` | CRUD | live · subset | `psk` write-only; `vlan_enable` needs `lan_network_id` — see §5.3 |
+| `omada_wireless_network` | CRUD | live · subset | `psk` write-only; `vlan_enable` needs `lan_network_id` — see §5.3; `security = 4` + `ppsk_profile_id` (PPSK without RADIUS) **provisional**: `ppskSetting.ppskProfileId` is the Open API spec's name, unconfirmed on the web API |
 | `omada_static_route` | CRUD | live | update is `PUT` (`PATCH` → `-1600`) |
 | `omada_portal` | CRUD | live · subset | write-only `password`; bare-array list; PATCH RMW |
 | `omada_vpn` | CRUD | **read live, writes inferred** | see §5.2 |
@@ -402,6 +402,7 @@ preserved via read-modify-write.
 | `omada_qos_bandwidth_control` | CRUD | live | one rule per WAN port (`-43310`); create returns null, resolved by WAN |
 | `omada_time_range` | CRUD | live | schedule profile; create returns `profileId`; list has no `totalRows` |
 | `omada_radius_profile` | CRUD | live | bare-array list; `radiusPwd` write-only, carried across updates |
+| `omada_ppsk_profile` | CRUD | **list read live, rest from the Open API spec** | **Open API only** (reads need credentials too); create `POST v2 /ppsk-profile`, modify is `POST` (not `PATCH`) and replaces the whole profile, so keys not re-supplied are carried by entry name; detail returns keys in plaintext, so `key` is write-only |
 | `omada_dhcp_reservation` | CRUD | live | item path keyed on **MAC**; unknown key still answers 0 |
 | `omada_disable_nat` | CRUD | live (delete inferred) | plural list / singular item paths; update is `PUT`; one rule per WAN port |
 | `omada_notification_settings` | R/U (singleton) | live | outside `/setting/`; `PATCH` full doc; sparse keyed maps |
@@ -635,6 +636,7 @@ Every configuration endpoint found on the controller, and where it stands.
 | `/rfPlanning` | ⚠️ an action, not config (§5.4) |
 | `/setting/vpns/greTunnel` | ✅ `omada_gre_tunnel` |
 | `/setting/iot/radio` | ✅ `omada_iot_radio` — **Open API only** |
+| `/ppsk-profile(s)` | ✅ `omada_ppsk_profile` — **Open API only** |
 | `/setting/iot/devices/config` | ⚠️ `omada_iot_beacon` — create/delete unverified (§5.1) |
 | `/setting/iot/servers` | ✅ `omada_iot_server` |
 | per-device configuration | ⚠️ `omada_switch_port`, `omada_switch`, `omada_gateway`, `omada_access_point` (§5.5) |

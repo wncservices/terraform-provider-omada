@@ -78,7 +78,7 @@ type WirelessNetwork struct {
 	Name       string `json:"name"`
 	WLANID     string `json:"wlanId"`
 	Band       int    `json:"band"`     // bitmask: 1=2.4, 2=5, 4=6 (7=all)
-	Security   int    `json:"security"` // 0=open, 3=WPA2/WPA3
+	Security   int    `json:"security"` // 0=open, 3=WPA-Personal, 4=PPSK without RADIUS
 	Broadcast  bool   `json:"broadcast"`
 	VLANEnable bool   `json:"vlanEnable"`
 	VLANID     int    `json:"vlanId"`
@@ -99,7 +99,13 @@ type WirelessNetwork struct {
 	WanAccess          bool `json:"wanAccess"`
 	ProhibitWifiShare  bool `json:"prohibitWifiShare"`
 
-	PSKSetting       PSKSetting       `json:"pskSetting"`
+	PSKSetting PSKSetting `json:"pskSetting"`
+	// PPSKSetting names the omada_ppsk_profile of a security=4 SSID.
+	// Provisional: the key names are from TP-Link's Open API spec
+	// (SsidPpskSettingOpenApiVO), not yet confirmed on the web API.
+	PPSKSetting struct {
+		ProfileID string `json:"ppskProfileId"`
+	} `json:"ppskSetting"`
 	RateLimit        LimitToggles     `json:"rateLimit"`
 	SSIDRateLimit    LimitToggles     `json:"ssidRateLimit"`
 	RateBeaconCtrl   RateBeaconCtrl   `json:"rateAndBeaconCtrl"`
@@ -134,7 +140,7 @@ func (c *Client) GetSSID(ctx context.Context, siteID, groupID, id string) (*Wire
 }
 
 // ssidDeepKeys are sub-objects that must be merged, never replaced.
-var ssidDeepKeys = []string{"pskSetting", "rateLimit", "ssidRateLimit", "rateAndBeaconCtrl", "multiCastSetting", "dhcpOption82", "vlanSetting"}
+var ssidDeepKeys = []string{"pskSetting", "ppskSetting", "rateLimit", "ssidRateLimit", "rateAndBeaconCtrl", "multiCastSetting", "dhcpOption82", "vlanSetting"}
 
 // CreateSSID creates an SSID (null result → resolved by name). psk, if given,
 // is placed under pskSetting.securityKey.

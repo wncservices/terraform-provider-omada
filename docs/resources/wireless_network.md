@@ -64,6 +64,7 @@ resource "omada_wireless_network" "iot" {
 - `multicast_ipv6_cast` (Boolean) IPv6 multicast conversion.
 - `pmf_mode` (Number) Protected Management Frames mode.
 - `portal_enable` (Boolean) Captive portal on this SSID.
+- `ppsk_profile_id` (String) The `omada_ppsk_profile` whose keys this SSID accepts. Required when `security = 4`.
 - `prohibit_wifi_share` (Boolean) Prohibit WiFi sharing.
 - `psk` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Pre-shared key (WiFi password). **Write-only**: supplied on apply, never read back from the controller and never persisted as a resource value in state or plan. Supply it through an ephemeral variable: literal HCL secrets or non-ephemeral inputs can still be included elsewhere in saved plans.
 - `psk_encryption` (Number) PSK encryption code.
@@ -75,7 +76,7 @@ resource "omada_wireless_network" "iot" {
 - `rate_ctrl_6g` (Boolean) Rate control on 6GHz.
 - `rate_limit_down_enable` (Boolean) Per-client download rate limit.
 - `rate_limit_up_enable` (Boolean) Per-client upload rate limit.
-- `security` (Number) Security mode: 0=open, 3=WPA2/WPA3-PSK.
+- `security` (Number) Security mode: 0=open, 3=WPA-Personal (PSK), 4=PPSK without RADIUS (set `ppsk_profile_id`; WPA3-SAE is not supported, so `psk_version` defaults to `2`, WPA2, and the SSID cannot use 6 GHz).
 - `site` (String) Site name. Defaults to the primary site. Changing forces replacement.
 - `ssid_rate_limit_down_enable` (Boolean) SSID-wide download rate limit.
 - `ssid_rate_limit_up_enable` (Boolean) SSID-wide upload rate limit.

@@ -32,6 +32,9 @@ var (
 
 func NewWirelessNetworkResource() resource.Resource { return &wirelessResource{} }
 
+// ssidSecurityPPSK is the SSID security code for "PPSK without RADIUS".
+const ssidSecurityPPSK = 4
+
 type wirelessResource struct{ data *providerData }
 
 type wirelessResourceModel struct {
@@ -44,6 +47,7 @@ type wirelessResourceModel struct {
 	Security     types.Int64  `tfsdk:"security"`
 	PSK          types.String `tfsdk:"psk"`
 	PSKRevision  types.Int64  `tfsdk:"psk_revision"`
+	PPSKProfile  types.String `tfsdk:"ppsk_profile_id"`
 	Broadcast    types.Bool   `tfsdk:"broadcast"`
 	VLANEnable   types.Bool   `tfsdk:"vlan_enable"`
 	VLANID       types.Int64  `tfsdk:"vlan_id"`
@@ -107,7 +111,12 @@ func (r *wirelessResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			"wlan_group_id": schema.StringAttribute{Required: true, MarkdownDescription: "WLAN group this SSID belongs to. Changing forces replacement.", PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
 			"name":          schema.StringAttribute{Required: true, MarkdownDescription: "The SSID (network name)."},
 			"band":          schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(7), MarkdownDescription: "Radio band bitmask: 1=2.4GHz, 2=5GHz, 4=6GHz (7=all)."},
-			"security":      schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(3), MarkdownDescription: "Security mode: 0=open, 3=WPA2/WPA3-PSK."},
+			"security":      schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(3), MarkdownDescription: "Security mode: 0=open, 3=WPA-Personal (PSK), 4=PPSK without RADIUS (set `ppsk_profile_id`; WPA3-SAE is not supported, so `psk_version` defaults to `2`, WPA2, and the SSID cannot use 6 GHz)."},
+			"ppsk_profile_id": schema.StringAttribute{
+				Optional: true, Computed: true,
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+				MarkdownDescription: "The `omada_ppsk_profile` whose keys this SSID accepts. Required when `security = 4`.",
+			},
 			"psk": schema.StringAttribute{
 				Optional:  true,
 				Sensitive: true,
@@ -235,6 +244,9 @@ func (r *wirelessResource) fields(m wirelessResourceModel) map[string]any {
 	}
 	if !m.DeviceType.IsNull() && !m.DeviceType.IsUnknown() {
 		f["deviceType"] = m.DeviceType.ValueInt64()
+	}
+	if !m.PPSKProfile.IsNull() && !m.PPSKProfile.IsUnknown() && m.PPSKProfile.ValueString() != "" {
+		f["ppskSetting"] = map[string]any{"ppskProfileId": m.PPSKProfile.ValueString()}
 	}
 	pb := func(k string, v types.Bool) {
 		if !v.IsNull() && !v.IsUnknown() {
@@ -380,6 +392,11 @@ func (r *wirelessResource) apply(w *omada.WirelessNetwork, m *wirelessResourceMo
 	m.ProhibitWifiShare = types.BoolValue(w.ProhibitWifiShare)
 
 	m.PSKVersion = types.Int64Value(int64(w.PSKSetting.VersionPsk))
+	if id := w.PPSKSetting.ProfileID; id != "" {
+		m.PPSKProfile = types.StringValue(id)
+	} else if m.PPSKProfile.IsUnknown() {
+		m.PPSKProfile = types.StringNull()
+	}
 	m.PSKEncryption = types.Int64Value(int64(w.PSKSetting.EncryptionPsk))
 	m.PSKGikRekey = types.BoolValue(w.PSKSetting.GikRekey)
 
@@ -437,6 +454,10 @@ func applyCreateDefaults(m *wirelessResourceModel) {
 		}
 	}
 	i(&m.PMFMode, 2)
+	if m.Security.ValueInt64() == ssidSecurityPPSK {
+		// PPSK without RADIUS refuses WPA3-SAE (-33235), the WPA-Personal default.
+		i(&m.PSKVersion, 2)
+	}
 	i(&m.PSKVersion, 4)
 	i(&m.PSKEncryption, 3)
 	i(&m.MulticastChannelUtil, 100)
@@ -473,6 +494,11 @@ func (r *wirelessResource) Create(ctx context.Context, req resource.CreateReques
 			"lan_network_id is required when vlan_enable is true: the controller binds an SSID's VLAN tag to "+
 				"a specific network, not a bare VLAN number, and a fresh create has no existing binding to fall "+
 				"back to.")
+		return
+	}
+	if plan.Security.ValueInt64() == ssidSecurityPPSK && (cfg.PPSKProfile.IsNull() || cfg.PPSKProfile.ValueString() == "") {
+		resp.Diagnostics.AddAttributeError(path.Root("ppsk_profile_id"), "Missing ppsk_profile_id",
+			"ppsk_profile_id is required when security is 4 (PPSK without RADIUS).")
 		return
 	}
 	applyCreateDefaults(&plan)
