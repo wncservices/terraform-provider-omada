@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -87,6 +88,41 @@ resource "omada_controller_settings" "this" {
 					resource.TestCheckResourceAttr("omada_controller_settings.this", "device_web_control_https", "true"),
 					checkControllerSection(srv.URL, "deviceAccessManagement", "unmodelledKey", "keep-me"),
 					checkControllerSection(srv.URL, "mailServer", "password", "seeded-smtp-password"),
+				),
+			},
+		},
+	})
+}
+
+// A section the controller omits (6.3.0.111 has no loggingLevel) must read
+// back null, not keep the plan's unknown, and setting one of its attributes
+// must fail before anything is written rather than as an inconsistent result.
+func TestAccControllerSettingsResource_sectionsAbsent(t *testing.T) {
+	srv := newMockController(t)
+	req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/debug/controllerSettings?section=loggingLevel", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testProviderConfig(srv.URL) + `
+resource "omada_controller_settings" "this" {
+  name           = "should-not-be-written"
+  log_level_type = "AUTO"
+}`,
+				ExpectError: regexp.MustCompile(`no "loggingLevel" section`),
+			},
+			{
+				Config: testProviderConfig(srv.URL) + `resource "omada_controller_settings" "this" {}`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("omada_controller_settings.this", "log_level_type"),
+					// The failed step wrote nothing, general included.
+					checkControllerSection(srv.URL, "general", "name", "Omada Controller"),
 				),
 			},
 		},

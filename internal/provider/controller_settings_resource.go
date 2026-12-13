@@ -7,7 +7,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -314,8 +316,13 @@ func (r *controllerSettingsResource) changed(ctx context.Context, plan controlle
 // read, so a practitioner who sets three of them still gets the other
 // twenty-odd in state, and `terraform show` describes the controller rather
 // than just the parts under management.
+//
+// It starts from null: a controller may omit a section (6.3.0.111 has no
+// loggingLevel), and its attributes must read back null, not keep the plan's
+// unknown.
 func (r *controllerSettingsResource) refresh(ctx context.Context, cs *omada.ControllerSettings, m *controllerSettingsResourceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
+	*m = controllerSettingsResourceModel{NTPServers: types.ListNull(types.StringType)}
 	m.ID = types.StringValue(r.data.client.OmadacID())
 
 	if g := cs.General; g != nil {
@@ -359,6 +366,57 @@ func (r *controllerSettingsResource) refresh(ctx context.Context, cs *omada.Cont
 	return diags
 }
 
+// unsupportedSections rejects an attribute the configuration sets in a section
+// the controller does not report (6.3.0.111 has no loggingLevel). Sending it
+// would at best be ignored; refresh would then read the attribute back null and
+// Terraform would fail the apply with an inconsistent result, after the other
+// sections had already been written. Failing first names the attribute instead.
+func unsupportedSections(plan controllerSettingsResourceModel, cur *omada.ControllerSettings) diag.Diagnostics {
+	type attrRef struct {
+		name string
+		v    attr.Value
+	}
+	sections := []struct {
+		name    string
+		present bool
+		attrs   []attrRef
+	}{
+		{"general", cur.General != nil, []attrRef{
+			{"name", plan.Name}, {"time_zone", plan.TimeZone}, {"region", plan.Region},
+			{"ntp_enable", plan.NTPEnable}, {"ntp_servers", plan.NTPServers},
+		}},
+		{"webPort", cur.WebPort != nil, []attrRef{
+			{"host_name", plan.HostName}, {"manage_http_port", plan.ManageHTTPPort},
+			{"manage_https_port", plan.ManageHTTPSPort}, {"portal_http_port", plan.PortalHTTPPort},
+			{"portal_https_port", plan.PortalHTTPSPort}, {"portal_https_redirect", plan.PortalHTTPSRedirect},
+		}},
+		{"deviceManage", cur.DeviceManage != nil, []attrRef{
+			{"device_host_enable", plan.DeviceHostEnable}, {"device_host", plan.DeviceHost},
+		}},
+		{"deviceAccessManagement", cur.DeviceAccessManagement != nil, []attrRef{
+			{"device_web_control_http", plan.WebControlHTTP}, {"device_web_control_https", plan.WebControlHTTPS},
+			{"app_discovery", plan.AppDiscovery},
+		}},
+		{"firmware", cur.Firmware != nil, []attrRef{{"firmware_notification", plan.ControllerNotification}}},
+		{"loggingLevel", cur.LoggingLevel != nil, []attrRef{{"log_level_type", plan.LogLevelType}}},
+	}
+
+	var diags diag.Diagnostics
+	for _, s := range sections {
+		if s.present {
+			continue
+		}
+		for _, a := range s.attrs {
+			if known(a.v) {
+				diags.AddAttributeError(path.Root(a.name), "Setting not available on this controller",
+					fmt.Sprintf("This controller's settings have no %q section, so %s cannot be set "+
+						"on it. Remove it from the configuration.", s.name, a.name))
+			}
+		}
+	}
+	return diags
+}
+
 // apply is the whole of Create and Update: read the current document, send the
 // sections the plan changes, read it back.
 //
@@ -371,6 +429,11 @@ func (r *controllerSettingsResource) apply(ctx context.Context, plan *controller
 	cur, err := r.data.client.GetControllerSettings(ctx)
 	if err != nil {
 		diags.AddError("Unable to read controller settings", err.Error())
+		return diags
+	}
+
+	diags.Append(unsupportedSections(*plan, cur)...)
+	if diags.HasError() {
 		return diags
 	}
 

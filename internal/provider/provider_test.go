@@ -2851,9 +2851,14 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 		}
 	})
 
-	mux.HandleFunc("/debug/controllerSettings", func(w http.ResponseWriter, _ *http.Request) {
+	// DELETE ?section=… drops a section, as some controllers omit one.
+	mux.HandleFunc("/debug/controllerSettings", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if r.Method == http.MethodDelete {
+			delete(controllerSettings, r.URL.Query().Get("section"))
+			return
+		}
 		_ = json.NewEncoder(w).Encode(controllerSettings)
 	})
 
