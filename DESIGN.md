@@ -374,7 +374,7 @@ preserved via read-modify-write.
 | `omada_port_forward` | CRUD | live | |
 | `omada_ip_group` | CRUD | live | delete path is `/groups/{type}/{id}` |
 | `omada_port_group` | CRUD | live | type-1 group; ACL ref via `*_type = 2` |
-| `omada_firewall_acl` | CRUD | live | ACL type auto-discovered on import; custom ports/devices sent empty (§5.3) |
+| `omada_firewall_acl` | CRUD | live | ACL type auto-discovered on import; custom ports/devices sent empty (§5.3); `connection_states` sets gateway `stateMode` 1 + `states` (v6.3) |
 | `omada_firewall_acl_order` | C/I/R/U | live · gateway only | `POST /cmd/acls/modifyIndex`, a permutation of the positions the listed rules already hold; delete is a no-op; `type` restricted to `gateway` until switch/EAP are verified; the rule's own `PUT` ignores `index` (mock reproduces it) |
 | `omada_wlan_group` | CRUD | live | |
 | `omada_mdns_reflector` | CRUD | live | |

@@ -6,8 +6,11 @@ package provider
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -18,6 +21,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
@@ -25,9 +29,10 @@ import (
 )
 
 var (
-	_ resource.Resource                = &firewallACLResource{}
-	_ resource.ResourceWithConfigure   = &firewallACLResource{}
-	_ resource.ResourceWithImportState = &firewallACLResource{}
+	_ resource.Resource                   = &firewallACLResource{}
+	_ resource.ResourceWithConfigure      = &firewallACLResource{}
+	_ resource.ResourceWithImportState    = &firewallACLResource{}
+	_ resource.ResourceWithValidateConfig = &firewallACLResource{}
 )
 
 func NewFirewallACLResource() resource.Resource {
@@ -52,6 +57,7 @@ type firewallACLModel struct {
 	DestinationType types.Int64  `tfsdk:"destination_type"`
 	DestinationIDs  types.List   `tfsdk:"destination_ids"`
 	Direction       types.Object `tfsdk:"direction"`
+	ConnStates      types.Set    `tfsdk:"connection_states"`
 }
 
 type aclDirectionModel struct {
@@ -72,6 +78,8 @@ var aclTypeToInt = map[string]int{"gateway": omada.ACLTypeGateway, "switch": oma
 var aclTypeToStr = map[int]string{omada.ACLTypeGateway: "gateway", omada.ACLTypeSwitch: "switch", omada.ACLTypeEAP: "eap"}
 var policyToInt = map[string]int{"deny": 0, "permit": 1}
 var policyToStr = map[int]string{0: "deny", 1: "permit"}
+
+var aclConnStates = []string{"new", "established", "invalid", "related"}
 
 func (r *firewallACLResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_firewall_acl"
@@ -154,7 +162,59 @@ func (r *firewallACLResource) Schema(_ context.Context, _ resource.SchemaRequest
 					"vpn_in_ids": schema.ListAttribute{ElementType: types.StringType, Optional: true, Computed: true},
 				},
 			},
+			"connection_states": schema.SetAttribute{
+				MarkdownDescription: "Gateway ACLs only. The connection states the rule matches: any of `new`, `established`, " +
+					"`invalid` and `related` (the UI's Manual states type). Omit it for Auto, which matches new, established " +
+					"and related. A `deny` with `connection_states = [\"new\"]` blocks connections opened from the source " +
+					"side but still lets through replies to connections opened from the destination side.\n\n" +
+					"~> A `permit` that includes `invalid` lets through packets that belong to no tracked connection, " +
+					"such as spoofed or out-of-window ones. Auto never matches them; the provider warns at plan time.",
+				ElementType: types.StringType,
+				Optional:    true,
+				Validators: []validator.Set{
+					setvalidator.SizeAtLeast(1),
+					setvalidator.ValueStringsAre(stringvalidator.OneOf(aclConnStates...)),
+				},
+			},
 		},
+	}
+}
+
+// ValidateConfig checks connection_states at plan time.
+//
+// It rejects them on a switch or EAP rule: only gateway ACLs have a states
+// type, and another would drop it, read it back null and fail the apply with
+// an inconsistent result.
+//
+// It warns on a permit that matches `invalid`. Invalid packets belong to no
+// tracked connection (spoofed, or outside the window); Auto never matches them,
+// so a permit that does is wider than any rule the provider could write before.
+func (r *firewallACLResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var aclType, policy types.String
+	var states types.Set
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("type"), &aclType)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("policy"), &policy)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("connection_states"), &states)...)
+	if resp.Diagnostics.HasError() || states.IsNull() || states.IsUnknown() {
+		return
+	}
+
+	// A null type defaults to gateway; an unknown one is checked at apply.
+	if known(aclType) && !strings.EqualFold(aclType.ValueString(), "gateway") {
+		resp.Diagnostics.AddAttributeError(path.Root("connection_states"), "connection_states needs a gateway ACL",
+			fmt.Sprintf("connection_states applies only to type = \"gateway\", not %q. Remove it, or change the type.", aclType.ValueString()))
+		return
+	}
+
+	if known(policy) && strings.EqualFold(policy.ValueString(), "permit") &&
+		slices.ContainsFunc(states.Elements(), func(v attr.Value) bool {
+			s, ok := v.(types.String)
+			return ok && known(s) && s.ValueString() == "invalid"
+		}) {
+		resp.Diagnostics.AddAttributeWarning(path.Root("connection_states"), "permit rule matches invalid packets",
+			"This rule permits packets in the invalid state: ones that belong to no tracked connection, such "+
+				"as spoofed or out-of-window packets, which the default (Auto) never matches. Remove \"invalid\" "+
+				"unless you mean to let them through.")
 	}
 }
 
@@ -212,6 +272,16 @@ func (r *firewallACLResource) inputFrom(ctx context.Context, m firewallACLModel)
 			dir.VpnInIDs = nilToEmpty(vpn)
 		}
 	}
+	var stateMode int
+	var states omada.ACLStates
+	if !m.ConnStates.IsNull() {
+		var names []string
+		diags.Append(m.ConnStates.ElementsAs(ctx, &names, false)...)
+		stateMode, states = omada.ACLStateModeManual, omada.ACLStates{}
+		for _, n := range aclConnStates {
+			states[n] = slices.Contains(names, n)
+		}
+	}
 	if diags.HasError() {
 		return nil, diags
 	}
@@ -219,6 +289,7 @@ func (r *firewallACLResource) inputFrom(ctx context.Context, m firewallACLModel)
 		Type: aclType, Name: m.Name.ValueString(), Status: m.Enable.ValueBool(), Policy: policy,
 		Protocols: protocols, SourceType: int(m.SourceType.ValueInt64()), SourceIDs: srcIDs,
 		DestinationType: int(m.DestinationType.ValueInt64()), DestinationIDs: dstIDs, Direction: dir,
+		StateMode: stateMode, States: states,
 	}, diags
 }
 
@@ -258,6 +329,18 @@ func (r *firewallACLResource) apply(ctx context.Context, a *omada.ACL, m *firewa
 	})
 	diags.Append(d...)
 	m.Direction = dir
+
+	m.ConnStates = types.SetNull(types.StringType)
+	if a.StateMode == omada.ACLStateModeManual {
+		names := []string{}
+		for _, n := range aclConnStates {
+			if a.States[n] {
+				names = append(names, n)
+			}
+		}
+		m.ConnStates, d = types.SetValueFrom(ctx, types.StringType, names)
+		diags.Append(d...)
+	}
 	return diags
 }
 

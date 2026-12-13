@@ -24,6 +24,16 @@ type ACLDirection struct {
 	VpnInIDs []string `json:"vpnInIds"`
 }
 
+// ACLStateModeManual makes a gateway ACL match only the connection states set
+// to true in its ACLStates. The default, 0 (Auto), matches new, established and
+// related, and the controller omits states for it. Verified against a live
+// v6.3 controller.
+const ACLStateModeManual = 1
+
+// ACLStates maps each connection state (new, established, invalid, related) to
+// whether a Manual gateway ACL matches it.
+type ACLStates map[string]bool
+
 // ACL is a firewall ACL rule. Verified against a live v6.2 controller
 // (/setting/firewall/acls?type=N). Create returns null; update uses PUT.
 type ACL struct {
@@ -42,6 +52,8 @@ type ACL struct {
 	DestinationType int          `json:"destinationType"`
 	DestinationIDs  []string     `json:"destinationIds"`
 	Direction       ACLDirection `json:"direction"`
+	StateMode       int          `json:"stateMode"`
+	States          ACLStates    `json:"states,omitempty"`
 }
 
 // ACLInput is the create/update payload. customAclPorts/customAclDevices are
@@ -61,6 +73,7 @@ type ACLInput struct {
 	CustomACLPorts   []any        `json:"customAclPorts"`
 	CustomACLDevices []any        `json:"customAclDevices"`
 	StateMode        int          `json:"stateMode"`
+	States           ACLStates    `json:"states,omitempty"`
 	Syslog           bool         `json:"syslog"`
 }
 
