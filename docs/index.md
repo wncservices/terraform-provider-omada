@@ -44,7 +44,7 @@ provider "omada" {
 
 This is **not** the admin password: the controller refuses a web session on the Open API with error `-44116`, so the two credential sets are genuinely separate.
 - `password` (String, Sensitive) Controller admin password. May also be set via `OMADA_PASSWORD`.
-- `site` (String) Default site name used by site-scoped resources when they don't set one explicitly. Defaults to the controller's **primary** site (real sites are often named e.g. `Home`, not `Default`). May also be set via `OMADA_SITE`.
+- `site` (String) Default site name used by site-scoped resources when they don't set one explicitly. Defaults to the controller's **primary** site (real sites are often named e.g. `Home`, not `Default`). Controller 6.4 and later no longer report a primary site, so there the default only works when the controller has a single site. May also be set via `OMADA_SITE`.
 - `skip_tls_verify` (Boolean) Skip TLS verification of the controller's (typically self-signed) certificate. Defaults to `true`. May also be set via `OMADA_SKIP_TLS_VERIFY`.
 - `totp_secret` (String, Sensitive) Authenticator-app (TOTP) secret for `username`, used only when the controller enforces two-factor authentication. Accepts the bare base32 secret or the whole `otpauth://` URL behind the enrolment QR code. May also be set via `OMADA_TOTP_SECRET`.
 
