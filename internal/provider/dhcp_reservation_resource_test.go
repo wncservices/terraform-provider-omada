@@ -4,9 +4,11 @@
 package provider
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 // TestAccDHCPReservationResource drives create → import → update.
@@ -48,11 +50,60 @@ resource "omada_dhcp_reservation" "nas" {
 				ImportState:       true,
 				ImportStateId:     "00-11-32-BE-7F-73",
 				ImportStateVerify: true,
-				// ImportStateVerify compares raw strings, so it cannot see the
-				// semantic equality that macType provides — the imported value
-				// is the same MAC in the controller's spelling. The live plan
-				// confirms no diff and no replacement.
+				// ImportStateVerify compares raw strings, and the imported value
+				// is the same MAC in the controller's dash spelling, so it would
+				// flag a difference that is only formatting. The two steps below
+				// prove that this difference plans nothing.
 				ImportStateVerifyIgnore: []string{"mac"},
+			},
+			{
+				// Forget the reservation without deleting it, so the next step
+				// imports it the way a practitioner adopting an existing
+				// reservation would.
+				Config: testProviderConfig(srv.URL) + `
+removed {
+  from = omada_dhcp_reservation.nas
+  lifecycle {
+    destroy = false
+  }
+}`,
+			},
+			{
+				// Import for real this time, so `mac` in state holds the
+				// controller's spelling while the config keeps its own.
+				Config: testProviderConfig(srv.URL) + `
+resource "omada_dhcp_reservation" "nas" {
+  network_id = "net-1"
+  mac        = "00:11:32:be:7f:73"
+  ip         = "10.10.20.50"
+  name       = "Moria"
+}`,
+				ResourceName:       "omada_dhcp_reservation.nas",
+				ImportState:        true,
+				ImportStateId:      "00-11-32-BE-7F-73",
+				ImportStatePersist: true,
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if got := states[0].Attributes["mac"]; got != "00-11-32-BE-7F-73" {
+						return fmt.Errorf("imported mac = %q, want the controller's spelling", got)
+					}
+					return nil
+				},
+			},
+			{
+				// Right after import, config in lower-case colon spelling must
+				// plan nothing: not a replacement, and not an in-place re-spelling
+				// either. Semantic equality alone does not cover this, because
+				// the framework applies it only to values a provider writes
+				// during read or apply, never to config compared with state.
+				Config: testProviderConfig(srv.URL) + `
+resource "omada_dhcp_reservation" "nas" {
+  network_id = "net-1"
+  mac        = "00:11:32:be:7f:73"
+  ip         = "10.10.20.50"
+  name       = "Moria"
+}`,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
 			},
 			{
 				Config: testProviderConfig(srv.URL) + `

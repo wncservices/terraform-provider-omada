@@ -9,6 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
@@ -26,7 +27,9 @@ import (
 // merely untidy: `mac` forces replacement, so an imported reservation whose
 // config happened to use colons would plan a **destroy and recreate** over
 // pure formatting. Semantic equality is the mechanism the framework provides
-// for exactly this, and it makes the comparison correct everywhere at once.
+// for exactly this; it covers the values the provider writes during read and
+// apply. Planning is the one place it does not reach, so a resource whose MAC can
+// be imported also needs macKeepStateSpelling (below).
 type macType struct {
 	basetypes.StringType
 }
@@ -96,4 +99,36 @@ func (v macValue) StringSemanticEquals(_ context.Context, newValuable basetypes.
 		return v.StringValue.Equal(other.StringValue), diags
 	}
 	return omada.NormalizeMAC(v.ValueString()) == omada.NormalizeMAC(other.ValueString()), diags
+}
+
+// macKeepStateSpelling plans the MAC already in state when the config names the
+// same address in another spelling.
+//
+// macType's semantic equality does not cover this on its own: the framework
+// applies it only to values the provider writes during read or apply, never
+// when it compares config with prior state to build a plan. So after an import,
+// which stores the controller's `AA-BB-…` form, config written as `aa:bb:…`
+// would plan an in-place update that does nothing but re-spell the address.
+// Terraform accepts a planned value that differs from config when it equals the
+// prior state, which is what this returns.
+func macKeepStateSpelling() planmodifier.String { return macKeepStateSpellingModifier{} }
+
+type macKeepStateSpellingModifier struct{}
+
+func (m macKeepStateSpellingModifier) Description(context.Context) string {
+	return "Keeps the MAC in state when the config spells the same address differently."
+}
+
+func (m macKeepStateSpellingModifier) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (m macKeepStateSpellingModifier) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	if req.StateValue.IsNull() || req.StateValue.IsUnknown() ||
+		req.PlanValue.IsNull() || req.PlanValue.IsUnknown() {
+		return
+	}
+	if omada.NormalizeMAC(req.StateValue.ValueString()) == omada.NormalizeMAC(req.PlanValue.ValueString()) {
+		resp.PlanValue = req.StateValue
+	}
 }

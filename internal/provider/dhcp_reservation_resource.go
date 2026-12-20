@@ -23,6 +23,7 @@ var (
 	_ resource.Resource                = &dhcpReservationResource{}
 	_ resource.ResourceWithConfigure   = &dhcpReservationResource{}
 	_ resource.ResourceWithImportState = &dhcpReservationResource{}
+	_ resource.ResourceWithModifyPlan  = &dhcpReservationResource{}
 )
 
 func NewDHCPReservationResource() resource.Resource { return &dhcpReservationResource{} }
@@ -73,7 +74,12 @@ func (r *dhcpReservationResource) Schema(_ context.Context, _ resource.SchemaReq
 				// raw strings, so re-spelling an address (or importing, which
 				// yields the controller's spelling) would plan a destroy and
 				// recreate of a working reservation over pure formatting.
+				//
+				// macKeepStateSpelling runs first: after an import, state holds
+				// the controller's spelling, and without it the plan would
+				// re-spell the address in place.
 				PlanModifiers: []planmodifier.String{
+					macKeepStateSpelling(),
 					stringplanmodifier.RequiresReplaceIf(macChanged,
 						"Replaces the reservation when the MAC actually changes.",
 						"Replaces the reservation when the MAC actually changes."),
@@ -244,6 +250,40 @@ func (r *dhcpReservationResource) Delete(ctx context.Context, req resource.Delet
 				"it may be pinned by an IP-MAC binding", state.MAC.ValueString()),
 		)
 	}
+}
+
+// ModifyPlan turns a plan that changes nothing the practitioner sets into a
+// no-op.
+//
+// The framework marks every Computed attribute without a UseStateForUnknown as
+// unknown as soon as config and state differ as raw values, and it does so
+// before any attribute plan modifier runs. After an import, `mac` differs only
+// in spelling: macKeepStateSpelling puts the state value back, but by then
+// network_name and export_to_ip_mac_binding are already "(known after apply)",
+// which still plans an update. When every configurable attribute matches state,
+// the plan is the state.
+func (r *dhcpReservationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state, config dhcpReservationResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	// Equal is false for an unknown value, so a value that is still unknown in
+	// config (from another resource, say) never matches state here.
+	if !plan.MAC.Equal(state.MAC) || !plan.NetworkID.Equal(state.NetworkID) ||
+		!plan.IP.Equal(state.IP) || !plan.Enable.Equal(state.Enable) || !plan.Site.Equal(state.Site) {
+		return
+	}
+	// name is Optional+Computed: left out of config, it keeps whatever it has.
+	if !config.Name.IsNull() && !config.Name.Equal(state.Name) {
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, &state)...)
 }
 
 // ImportState takes the MAC address, or "<site>/<mac>" — the MAC, not the id,
