@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,6 +49,11 @@ type Client struct {
 	// Open API (see openapi.go). Nil when none were configured, in which case
 	// the handful of operations that need it fail with a message saying so.
 	openAPI *openAPIAuth
+
+	// userSites is set once the controller has answered the classic `/sites`
+	// list with "Unsupported request path" (6.4+), so ListSites goes straight
+	// to `/user/sites` from then on (see sites.go).
+	userSites atomic.Bool
 }
 
 // APIResponse is the standard envelope returned by every controller endpoint.

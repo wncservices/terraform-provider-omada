@@ -5,19 +5,44 @@ package omada
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 )
 
 // Site is a controller site.
 type Site struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Primary bool   `json:"primary"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Primary is only reported by controllers before 6.4; the 6.4 `/user/sites`
+	// list carries no such flag, so it is always false there.
+	Primary bool `json:"primary"`
 }
 
-// ListSites returns every site on the controller, following pagination.
+const (
+	// sitesPath is the site list on controllers up to 6.3.
+	sitesPath = "/sites"
+	// userSitesPath is the site list the 6.4 UI loads; 6.4 answers sitesPath
+	// with errUnsupportedPath (issue #98).
+	userSitesPath = "/user/sites"
+	// errUnsupportedPath is the errorCode for a path the controller doesn't serve.
+	errUnsupportedPath = -1600
+)
+
+// ListSites returns every site on the controller, following pagination. It asks
+// the classic `/sites` list first and falls back to `/user/sites` when the
+// controller no longer serves it (6.4+), remembering the answer so later calls
+// go straight to the list that works.
 func (c *Client) ListSites(ctx context.Context) ([]Site, error) {
-	return listAll[Site](ctx, c, "sites", "/sites")
+	if !c.userSites.Load() {
+		sites, err := listAll[Site](ctx, c, "sites", sitesPath)
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.Code != errUnsupportedPath {
+			return sites, err
+		}
+		c.userSites.Store(true)
+	}
+	return listAll[Site](ctx, c, "sites", userSitesPath)
 }
 
 // ResolveSite returns the site matching name, or the primary site when name is
@@ -37,7 +62,13 @@ func (c *Client) ResolveSite(ctx context.Context, name string) (Site, error) {
 		if len(sites) == 1 {
 			return sites[0], nil
 		}
-		return Site{}, fmt.Errorf("no site specified and no primary site found; set the provider or resource `site`")
+		names := make([]string, len(sites))
+		for i, s := range sites {
+			names[i] = fmt.Sprintf("%q", s.Name)
+		}
+		return Site{}, fmt.Errorf("no site specified and the controller reports no primary site among %d sites (%s); "+
+			"controller 6.4 and later no longer report one, so set the provider or resource `site`",
+			len(sites), strings.Join(names, ", "))
 	}
 	for _, s := range sites {
 		if s.Name == name {

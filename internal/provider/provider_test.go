@@ -59,10 +59,21 @@ type mockConfig struct {
 	// the web-API port write accepts a whole port document, and a port profile
 	// create refuses the fields v6 would default.
 	v5 bool
+
+	// v64 makes the mock answer as a 6.4 controller: `/sites` is gone and the
+	// site list lives at `/user/sites`.
+	v64 bool
 }
 
 func withV5Controller() mockOption {
 	return func(c *mockConfig) { c.v5 = true }
+}
+
+// withV64Controller emulates controller 6.4, which answers the classic
+// `GET /sites` list with -1600 "Unsupported request path" and serves the site
+// list from `/user/sites` instead, without a `primary` flag (issue #98).
+func withV64Controller() mockOption {
+	return func(c *mockConfig) { c.v64 = true }
 }
 
 // newMockController returns an httptest server that emulates the Omada v6
@@ -80,8 +91,11 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 
 	mux.HandleFunc("/api/info", func(w http.ResponseWriter, _ *http.Request) {
 		ver := "6.0.0"
-		if cfg.v5 {
+		switch {
+		case cfg.v5:
 			ver = "5.15.24.19"
+		case cfg.v64:
+			ver = "6.4.0.53"
 		}
 		writeEnvelope(w, 0, "", map[string]any{
 			"omadacId": "abc123", "controllerVer": ver, "apiVer": "3", "type": 1,
@@ -104,9 +118,32 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 		if !requireToken(w, r) {
 			return
 		}
+		if cfg.v64 {
+			writeEnvelope(w, -1600, "Unsupported request path.", nil)
+			return
+		}
 		writeEnvelope(w, 0, "", map[string]any{
 			"totalRows": 1, "currentPage": 1, "currentSize": 100,
 			"data": []map[string]any{{"id": "site-1", "name": "Default"}},
+		})
+	})
+
+	// Controller 6.4's site list, as the UI loads it. Older controllers don't
+	// serve it here, so it only answers in v64 mode. The entries carry no
+	// `primary` flag (issue #98).
+	mux.HandleFunc("/abc123/api/v2/user/sites", func(w http.ResponseWriter, r *http.Request) {
+		if !requireToken(w, r) {
+			return
+		}
+		if !cfg.v64 {
+			writeEnvelope(w, -1600, "Unsupported request path.", nil)
+			return
+		}
+		writeEnvelope(w, 0, "", map[string]any{
+			"totalRows": 1, "currentPage": 1, "currentSize": 100,
+			"data": []map[string]any{{
+				"id": "site-1", "name": "Default", "type": 0, "favorite": false, "overrides": 0,
+			}},
 		})
 	})
 
