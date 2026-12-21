@@ -23,6 +23,7 @@ var (
 	_ resource.Resource                = &switchResource{}
 	_ resource.ResourceWithConfigure   = &switchResource{}
 	_ resource.ResourceWithImportState = &switchResource{}
+	_ resource.ResourceWithModifyPlan  = &switchResource{}
 )
 
 func NewSwitchResource() resource.Resource { return &switchResource{} }
@@ -75,7 +76,10 @@ func (r *switchResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				MarkdownDescription: "MAC address of the switch, in any common spelling " +
 					"(`8C-86-DD-10-50-CA`, `8c:86:dd:10:50:ca`). See the `omada_devices` data source. " +
 					"Changing forces replacement.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				// macKeepStateSpelling first: after an import, state holds the
+				// controller's spelling, and a raw comparison would replace the
+				// device over formatting. See planStateWhenNothingChanges.
+				PlanModifiers: []planmodifier.String{macKeepStateSpelling(), macRequiresReplace()},
 			},
 			"name": schema.StringAttribute{
 				Optional: true, Computed: true,
@@ -225,6 +229,12 @@ func (r *switchResource) Delete(_ context.Context, _ resource.DeleteRequest, res
 		"A switch cannot be deleted, so Terraform has only stopped managing this one. Its name "+
 			"on the controller is unchanged and it is still adopted.",
 	)
+}
+
+// ModifyPlan plans nothing when only the MAC's spelling differs from state,
+// as it does right after an import. See planStateWhenNothingChanges.
+func (r *switchResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	planStateWhenNothingChanges(req, resp)
 }
 
 // ImportState takes the switch MAC, or "<site>/<mac>".
