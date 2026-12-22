@@ -50,6 +50,11 @@ type Client struct {
 	// the handful of operations that need it fail with a message saying so.
 	openAPI *openAPIAuth
 
+	// preferOpenAPI routes the resources that have been moved to the Open API
+	// (see surface.go) there instead of to the web API. It only takes effect
+	// when Open API credentials are configured too.
+	preferOpenAPI bool
+
 	// userSites is set once the controller has answered the classic `/sites`
 	// list with "Unsupported request path" (6.4+), so ListSites goes straight
 	// to `/user/sites` from then on (see sites.go).
@@ -109,6 +114,10 @@ type Config struct {
 	OpenAPIClientID     string
 	OpenAPIClientSecret string
 
+	// PreferOpenAPI sends the resources that have an Open API mapping to the
+	// Open API rather than the web API. Needs the Open API credentials above.
+	PreferOpenAPI bool
+
 	SkipTLSVerify bool
 }
 
@@ -164,6 +173,7 @@ func NewClientWithConfig(ctx context.Context, cfg Config) (*Client, error) {
 	if openAPIClientID != "" || openAPIClientSecret != "" {
 		c.openAPI = &openAPIAuth{clientID: openAPIClientID, clientSecret: openAPIClientSecret}
 	}
+	c.preferOpenAPI = cfg.PreferOpenAPI
 
 	// Parse the secret up front: a typo should fail with "that is not a base32
 	// secret", not as a rejected code that eats one of the account's attempts.

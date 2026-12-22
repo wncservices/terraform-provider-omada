@@ -26,13 +26,39 @@ type StaticRoute struct {
 	Metric       int      `json:"metric"`
 }
 
-func staticRoutesPath(siteID string) string {
-	return fmt.Sprintf("/sites/%s/setting/transmission/staticRoutings", siteID)
+// staticRoutesEndpoint is the route collection. The Open API (6.3 spec) moves
+// it to /routing/static-routings and keeps the verbs (POST, PUT /{id}, DELETE
+// /{id}). Its body has no `id` and adds interfaceType/interfaceId, which only
+// apply to interface routes (routeType 1) and are not modelled.
+func (c *Client) staticRoutesEndpoint(siteID string) endpoint {
+	return c.endpoint(siteID, "/setting/transmission/staticRoutings", "/routing/static-routings")
+}
+
+// staticRouteOpenAPIBody is the Open API create/update body: the route without
+// its id, which that surface's schema does not accept.
+type staticRouteOpenAPIBody struct {
+	Name         string   `json:"name"`
+	Status       bool     `json:"status"`
+	Destinations []string `json:"destinations"`
+	RouteType    int      `json:"routeType"`
+	NextHopIP    string   `json:"nextHopIp,omitempty"`
+	Metric       int      `json:"metric"`
+}
+
+// staticRouteBody is the request body for the endpoint's surface.
+func staticRouteBody(e endpoint, in *StaticRoute) any {
+	if !e.open {
+		return in
+	}
+	return staticRouteOpenAPIBody{
+		Name: in.Name, Status: in.Status, Destinations: in.Destinations,
+		RouteType: in.RouteType, NextHopIP: in.NextHopIP, Metric: in.Metric,
+	}
 }
 
 // ListStaticRoutes returns all static routes for a site.
 func (c *Client) ListStaticRoutes(ctx context.Context, siteID string) ([]StaticRoute, error) {
-	return listAll[StaticRoute](ctx, c, "static routes", staticRoutesPath(siteID))
+	return listEndpoint[StaticRoute](ctx, c, "static routes", c.staticRoutesEndpoint(siteID))
 }
 
 // GetStaticRoute returns one route by id.
@@ -54,7 +80,8 @@ func (c *Client) CreateStaticRoute(ctx context.Context, siteID string, in *Stati
 	if in.Destinations == nil {
 		in.Destinations = []string{}
 	}
-	if err := c.Do(ctx, "POST", staticRoutesPath(siteID), in, nil); err != nil {
+	e := c.staticRoutesEndpoint(siteID)
+	if err := c.send(ctx, e, "POST", e.base, staticRouteBody(e, in), nil); err != nil {
 		return nil, fmt.Errorf("creating static route: %w", err)
 	}
 	routes, err := c.ListStaticRoutes(ctx, siteID)
@@ -75,7 +102,8 @@ func (c *Client) UpdateStaticRoute(ctx context.Context, siteID, id string, in *S
 	if in.Destinations == nil {
 		in.Destinations = []string{}
 	}
-	if err := c.Do(ctx, "PUT", staticRoutesPath(siteID)+"/"+id, in, nil); err != nil {
+	e := c.staticRoutesEndpoint(siteID)
+	if err := c.send(ctx, e, "PUT", e.item(id), staticRouteBody(e, in), nil); err != nil {
 		return nil, fmt.Errorf("updating static route %q: %w", id, err)
 	}
 	return c.GetStaticRoute(ctx, siteID, id)
@@ -83,7 +111,8 @@ func (c *Client) UpdateStaticRoute(ctx context.Context, siteID, id string, in *S
 
 // DeleteStaticRoute removes a route.
 func (c *Client) DeleteStaticRoute(ctx context.Context, siteID, id string) error {
-	if err := c.Do(ctx, "DELETE", staticRoutesPath(siteID)+"/"+id, nil, nil); err != nil {
+	e := c.staticRoutesEndpoint(siteID)
+	if err := c.send(ctx, e, "DELETE", e.item(id), nil, nil); err != nil {
 		return fmt.Errorf("deleting static route %q: %w", id, err)
 	}
 	return nil

@@ -13,13 +13,24 @@ import (
 // omada_static_route. The mock rejects PATCH on the item path, matching the
 // live controller, so this also pins the update verb to PUT. Requires TF_ACC=1.
 func TestAccStaticRouteResource(t *testing.T) {
-	srv := newMockController(t)
+	testAccStaticRouteResource(t, testProviderConfig)
+}
+
+// TestAccStaticRouteResourceOpenAPI runs the same steps with prefer_openapi, against a mock whose
+// web-API route for the resource is blocked, so every call must have gone
+// through the Open API.
+func TestAccStaticRouteResourceOpenAPI(t *testing.T) {
+	testAccStaticRouteResource(t, testProviderConfigPreferOpenAPI, withOpenAPIStrict())
+}
+
+func testAccStaticRouteResource(t *testing.T, providerConfig func(string) string, opts ...mockOption) {
+	srv := newMockController(t, opts...)
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testProviderConfig(srv.URL) + `
+				Config: providerConfig(srv.URL) + `
 resource "omada_static_route" "test" {
   name         = "to-lab"
   destinations = ["192.168.50.0/24"]
@@ -36,7 +47,7 @@ resource "omada_static_route" "test" {
 			},
 			{ResourceName: "omada_static_route.test", ImportState: true, ImportStateVerify: true},
 			{
-				Config: testProviderConfig(srv.URL) + `
+				Config: providerConfig(srv.URL) + `
 resource "omada_static_route" "test" {
   name         = "to-lab"
   enable       = false

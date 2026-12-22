@@ -36,13 +36,16 @@ type LanDNSInput struct {
 	CustomTTL     bool     `json:"customTtl"`
 }
 
-func lanDNSPath(siteID string) string {
-	return fmt.Sprintf("/sites/%s/setting/lan/dns", siteID)
+// lanDNSEndpoint is the record collection. The Open API (6.3 spec) serves the
+// same path, body and verbs as the web API: POST to create, PATCH /{id} to
+// update, DELETE /{id}.
+func (c *Client) lanDNSEndpoint(siteID string) endpoint {
+	return c.endpoint(siteID, "/setting/lan/dns", "/setting/lan/dns")
 }
 
 // ListLanDNS returns all LAN DNS records for a site.
 func (c *Client) ListLanDNS(ctx context.Context, siteID string) ([]LanDNS, error) {
-	return listAll[LanDNS](ctx, c, "lan dns", lanDNSPath(siteID))
+	return listEndpoint[LanDNS](ctx, c, "lan dns", c.lanDNSEndpoint(siteID))
 }
 
 // GetLanDNS returns a single LAN DNS record by id (filters the list endpoint).
@@ -62,7 +65,8 @@ func (c *Client) GetLanDNS(ctx context.Context, siteID, id string) (*LanDNS, err
 // CreateLanDNS creates a record. The controller returns an empty result on
 // create, so the new record is resolved by name.
 func (c *Client) CreateLanDNS(ctx context.Context, siteID string, in *LanDNSInput) (*LanDNS, error) {
-	if err := c.Do(ctx, "POST", lanDNSPath(siteID), in, nil); err != nil {
+	e := c.lanDNSEndpoint(siteID)
+	if err := c.send(ctx, e, "POST", e.base, in, nil); err != nil {
 		return nil, fmt.Errorf("creating lan dns: %w", err)
 	}
 	recs, err := c.ListLanDNS(ctx, siteID)
@@ -79,7 +83,8 @@ func (c *Client) CreateLanDNS(ctx context.Context, siteID string, in *LanDNSInpu
 
 // UpdateLanDNS patches a record.
 func (c *Client) UpdateLanDNS(ctx context.Context, siteID, id string, in *LanDNSInput) (*LanDNS, error) {
-	if err := c.Do(ctx, "PATCH", lanDNSPath(siteID)+"/"+id, in, nil); err != nil {
+	e := c.lanDNSEndpoint(siteID)
+	if err := c.send(ctx, e, "PATCH", e.item(id), in, nil); err != nil {
 		return nil, fmt.Errorf("updating lan dns %q: %w", id, err)
 	}
 	return c.GetLanDNS(ctx, siteID, id)
@@ -87,7 +92,8 @@ func (c *Client) UpdateLanDNS(ctx context.Context, siteID, id string, in *LanDNS
 
 // DeleteLanDNS removes a record.
 func (c *Client) DeleteLanDNS(ctx context.Context, siteID, id string) error {
-	if err := c.Do(ctx, "DELETE", lanDNSPath(siteID)+"/"+id, nil, nil); err != nil {
+	e := c.lanDNSEndpoint(siteID)
+	if err := c.send(ctx, e, "DELETE", e.item(id), nil, nil); err != nil {
 		return fmt.Errorf("deleting lan dns %q: %w", id, err)
 	}
 	return nil
