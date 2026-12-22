@@ -141,6 +141,15 @@ and an **empty name resolves to the controller's primary site** — real sites a
 often named `Home`, not `Default`, so we never hard-code a name. Resources cache
 the resolved `site_id` in state and accept both `<id>` and `<site>/<id>` on import.
 
+The site list moved in controller 6.4: `GET /sites` answers `-1600` "Unsupported
+request path", and the UI loads `GET /user/sites` instead (issue #98). `ListSites`
+asks `/sites` first and, on `-1600`, falls back to `/user/sites` and remembers
+that for the client's lifetime. `/user/sites` entries carry `id`, `name`, `type`,
+`favorite` and `overrides` but **no `primary` flag**, so on 6.4 an empty site name
+only resolves when the controller has exactly one site; with several, the error
+lists them and asks for `site`. Whether `type` (or another endpoint) identifies
+the primary site on 6.4 is unconfirmed.
+
 ### 2.4 Read-modify-write (the most important pattern)
 
 Most controller objects carry dozens of fields the provider doesn't model

@@ -165,3 +165,38 @@ resource "omada_access_point" "single" {
 		},
 	})
 }
+
+// TestAccAccessPointResourceController64 is the reproduction from issue #98: on
+// controller 6.4 a site-scoped resource with no `site` set failed to resolve its
+// site because `/sites` answers -1600. It must resolve the only site through
+// `/user/sites`, then import by bare MAC the same way.
+func TestAccAccessPointResourceController64(t *testing.T) {
+	srv := newMockController(t, withV64Controller())
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testProviderConfig(srv.URL) + `
+resource "omada_access_point" "this" {
+  mac  = "10:5a:95:89:c3:64"
+  name = "Living Room"
+}`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("omada_access_point.this", "id", "10-5A-95-89-C3-64"),
+					resource.TestCheckResourceAttr("omada_access_point.this", "site", "Default"),
+					resource.TestCheckResourceAttr("omada_access_point.this", "site_id", "site-1"),
+					resource.TestCheckResourceAttr("omada_access_point.this", "name", "Living Room"),
+				),
+			},
+			{
+				ResourceName:      "omada_access_point.this",
+				ImportState:       true,
+				ImportStateId:     "10-5A-95-89-C3-64",
+				ImportStateVerify: true,
+				// Config spells the MAC with colons, import reads dashes.
+				ImportStateVerifyIgnore: []string{"mac"},
+			},
+		},
+	})
+}
