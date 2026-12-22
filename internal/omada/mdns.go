@@ -35,13 +35,66 @@ type MDNSInput struct {
 	AP     MDNSAPCfg `json:"ap"`
 }
 
-func mdnsPath(siteID string) string {
-	return fmt.Sprintf("/sites/%s/setting/service/mdns", siteID)
+// mdnsEndpoint is the rule collection. The Open API (6.3 spec) serves the same
+// path, but updates with PATCH (the web API uses PUT), and carries the Bonjour
+// profile ids at the top level of the rule rather than inside `ap`.
+func (c *Client) mdnsEndpoint(siteID string) endpoint {
+	return c.endpoint(siteID, "/setting/service/mdns", "/setting/service/mdns")
+}
+
+// mdnsOpenAPIRule is a rule as the Open API reads and writes it. `osg` (rules
+// by network, type 1) is not modelled; this client only manages type 0.
+type mdnsOpenAPIRule struct {
+	ID         string           `json:"id,omitempty"`
+	Name       string           `json:"name"`
+	Status     bool             `json:"status"`
+	Type       int              `json:"type"`
+	ProfileIDs []string         `json:"profileIds"`
+	AP         mdnsOpenAPIAPCfg `json:"ap"`
+}
+
+type mdnsOpenAPIAPCfg struct {
+	ServiceVlan string `json:"serviceVlan"`
+	ClientVlan  string `json:"clientVlan"`
+}
+
+func (r mdnsOpenAPIRule) reflector() MDNSReflector {
+	return MDNSReflector{
+		ID: r.ID, Name: r.Name, Status: r.Status, Type: r.Type,
+		AP: MDNSAPCfg{ProfileIDs: r.ProfileIDs, ServiceVlan: r.AP.ServiceVlan, ClientVlan: r.AP.ClientVlan},
+	}
+}
+
+// mdnsBody is the create/update body for the endpoint's surface.
+func mdnsBody(e endpoint, in *MDNSInput) any {
+	if !e.open {
+		return in
+	}
+	ids := in.AP.ProfileIDs
+	if ids == nil {
+		ids = []string{}
+	}
+	return mdnsOpenAPIRule{
+		Name: in.Name, Status: in.Status, Type: in.Type, ProfileIDs: ids,
+		AP: mdnsOpenAPIAPCfg{ServiceVlan: in.AP.ServiceVlan, ClientVlan: in.AP.ClientVlan},
+	}
 }
 
 // ListMDNS returns all mDNS rules for a site.
 func (c *Client) ListMDNS(ctx context.Context, siteID string) ([]MDNSReflector, error) {
-	return listAll[MDNSReflector](ctx, c, "mdns", mdnsPath(siteID))
+	e := c.mdnsEndpoint(siteID)
+	if !e.open {
+		return listEndpoint[MDNSReflector](ctx, c, "mdns", e)
+	}
+	rules, err := listEndpoint[mdnsOpenAPIRule](ctx, c, "mdns", e)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MDNSReflector, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, r.reflector())
+	}
+	return out, nil
 }
 
 // GetMDNS returns one mDNS rule by id.
@@ -60,7 +113,8 @@ func (c *Client) GetMDNS(ctx context.Context, siteID, id string) (*MDNSReflector
 
 // CreateMDNS creates a rule (null result → resolved by name).
 func (c *Client) CreateMDNS(ctx context.Context, siteID string, in *MDNSInput) (*MDNSReflector, error) {
-	if err := c.Do(ctx, "POST", mdnsPath(siteID), in, nil); err != nil {
+	e := c.mdnsEndpoint(siteID)
+	if err := c.send(ctx, e, "POST", e.base, mdnsBody(e, in), nil); err != nil {
 		return nil, fmt.Errorf("creating mdns rule: %w", err)
 	}
 	rules, err := c.ListMDNS(ctx, siteID)
@@ -75,10 +129,12 @@ func (c *Client) CreateMDNS(ctx context.Context, siteID string, in *MDNSInput) (
 	return nil, fmt.Errorf("mdns rule %q not found after create", in.Name)
 }
 
-// UpdateMDNS replaces a rule (PUT).
+// UpdateMDNS replaces a rule (PUT on the web API, PATCH on the Open API; both
+// carry the whole rule).
 func (c *Client) UpdateMDNS(ctx context.Context, siteID, id string, in *MDNSInput) (*MDNSReflector, error) {
 	in.ID = id
-	if err := c.Do(ctx, "PUT", mdnsPath(siteID)+"/"+id, in, nil); err != nil {
+	e := c.mdnsEndpoint(siteID)
+	if err := c.send(ctx, e, e.pick("PUT", "PATCH"), e.item(id), mdnsBody(e, in), nil); err != nil {
 		return nil, fmt.Errorf("updating mdns rule %q: %w", id, err)
 	}
 	return c.GetMDNS(ctx, siteID, id)
@@ -86,7 +142,8 @@ func (c *Client) UpdateMDNS(ctx context.Context, siteID, id string, in *MDNSInpu
 
 // DeleteMDNS removes a rule.
 func (c *Client) DeleteMDNS(ctx context.Context, siteID, id string) error {
-	if err := c.Do(ctx, "DELETE", mdnsPath(siteID)+"/"+id, nil, nil); err != nil {
+	e := c.mdnsEndpoint(siteID)
+	if err := c.send(ctx, e, "DELETE", e.item(id), nil, nil); err != nil {
 		return fmt.Errorf("deleting mdns rule %q: %w", id, err)
 	}
 	return nil
