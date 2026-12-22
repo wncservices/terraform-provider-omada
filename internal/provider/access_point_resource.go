@@ -22,6 +22,7 @@ var (
 	_ resource.Resource                = &accessPointResource{}
 	_ resource.ResourceWithConfigure   = &accessPointResource{}
 	_ resource.ResourceWithImportState = &accessPointResource{}
+	_ resource.ResourceWithModifyPlan  = &accessPointResource{}
 )
 
 func NewAccessPointResource() resource.Resource { return &accessPointResource{} }
@@ -112,7 +113,10 @@ func (r *accessPointResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Required:   true,
 				MarkdownDescription: "MAC address of the access point, in any common spelling. " +
 					"See the `omada_devices` data source.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				// macKeepStateSpelling first: after an import, state holds the
+				// controller's spelling, and a raw comparison would replace the
+				// device over formatting. See planStateWhenNothingChanges.
+				PlanModifiers: []planmodifier.String{macKeepStateSpelling(), macRequiresReplace()},
 			},
 			"model": schema.StringAttribute{Computed: true, MarkdownDescription: "Hardware model. Read-only."},
 			"ip":    schema.StringAttribute{Computed: true, MarkdownDescription: "Management IP. Read-only."},
@@ -575,6 +579,12 @@ func (r *accessPointResource) Delete(_ context.Context, _ resource.DeleteRequest
 			"settings are unchanged. Resetting them on destroy would mean restarting the radios of a "+
 			"live AP to reach this provider's guess at a default, which is not a guess worth making.",
 	)
+}
+
+// ModifyPlan plans nothing when only the MAC's spelling differs from state,
+// as it does right after an import. See planStateWhenNothingChanges.
+func (r *accessPointResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	planStateWhenNothingChanges(req, resp)
 }
 
 // ImportState takes the AP MAC, or "<site>/<mac>".

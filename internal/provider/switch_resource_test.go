@@ -137,3 +137,17 @@ resource "omada_switch" "sw" {
 		},
 	})
 }
+
+// TestAccSwitchResourceImportMACSpelling plans nothing after an import when
+// the config spells the MAC with colons and the controller with dashes.
+func TestAccSwitchResourceImportMACSpelling(t *testing.T) {
+	srv := newMockController(t)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: macImportSpellingSteps(testProviderConfig(srv.URL), `
+resource "omada_switch" "sw" {
+  mac  = "8c:86:dd:10:50:ca"
+  name = "Lab Switch"
+}`, "omada_switch.sw", "mac", "8C-86-DD-10-50-CA", "8C-86-DD-10-50-CA"),
+	})
+}

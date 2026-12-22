@@ -24,6 +24,7 @@ var (
 	_ resource.Resource                = &switchPortResource{}
 	_ resource.ResourceWithConfigure   = &switchPortResource{}
 	_ resource.ResourceWithImportState = &switchPortResource{}
+	_ resource.ResourceWithModifyPlan  = &switchPortResource{}
 )
 
 func NewSwitchPortResource() resource.Resource { return &switchPortResource{} }
@@ -101,7 +102,10 @@ func (r *switchPortResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Required:   true,
 				MarkdownDescription: "MAC address of the switch, in any common spelling " +
 					"(`8C-86-DD-10-50-CA`, `8c:86:dd:10:50:ca`). See the `omada_devices` data source.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				// macKeepStateSpelling first: after an import, state holds the
+				// controller's spelling, and a raw comparison would replace the
+				// device over formatting. See planStateWhenNothingChanges.
+				PlanModifiers: []planmodifier.String{macKeepStateSpelling(), macRequiresReplace()},
 			},
 			"port": schema.Int64Attribute{
 				Required:            true,
@@ -358,6 +362,12 @@ func (r *switchPortResource) Delete(_ context.Context, _ resource.DeleteRequest,
 			"Its settings on the switch are unchanged — reset them by hand, or re-import the port, if "+
 			"that is not what you wanted.",
 	)
+}
+
+// ModifyPlan plans nothing when only the MAC's spelling differs from state,
+// as it does right after an import. See planStateWhenNothingChanges.
+func (r *switchPortResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	planStateWhenNothingChanges(req, resp)
 }
 
 // ImportState takes "<switch mac>/<port>", optionally prefixed with a site:

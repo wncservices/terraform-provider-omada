@@ -178,3 +178,19 @@ resource "omada_switch_port" "nas" {
 		},
 	})
 }
+
+// TestAccSwitchPortResourceImportMACSpelling plans nothing after an import
+// when the config spells switch_mac with colons and the controller with
+// dashes.
+func TestAccSwitchPortResourceImportMACSpelling(t *testing.T) {
+	srv := newMockController(t)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: macImportSpellingSteps(testProviderConfigOpenAPI(srv.URL), `
+resource "omada_switch_port" "nas" {
+  switch_mac = "8c:86:dd:10:50:ca"
+  port       = 4
+  name       = "NAS"
+}`, "omada_switch_port.nas", "switch_mac", "8C-86-DD-10-50-CA/4", "8C-86-DD-10-50-CA"),
+	})
+}

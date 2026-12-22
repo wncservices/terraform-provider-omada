@@ -140,3 +140,17 @@ resource "omada_gateway" "this" {
 		},
 	})
 }
+
+// TestAccGatewayResourceImportMACSpelling plans nothing after an import when
+// the config spells the MAC with colons and the controller with dashes.
+func TestAccGatewayResourceImportMACSpelling(t *testing.T) {
+	srv := newMockController(t)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: macImportSpellingSteps(testProviderConfig(srv.URL), `
+resource "omada_gateway" "this" {
+  mac  = "f0:09:0d:d0:97:76"
+  name = "Mordor"
+}`, "omada_gateway.this", "mac", "F0-09-0D-D0-97-76", "F0-09-0D-D0-97-76"),
+	})
+}

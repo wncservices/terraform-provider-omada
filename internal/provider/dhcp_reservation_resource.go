@@ -296,13 +296,3 @@ func (r *dhcpReservationResource) ImportState(ctx context.Context, req resource.
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("mac"), newMACValue(omada.NormalizeMAC(id)))...)
 }
-
-// macChanged reports whether the MAC genuinely differs, ignoring separator and
-// case. Used to decide replacement.
-func macChanged(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-	if req.StateValue.IsNull() || req.PlanValue.IsUnknown() {
-		return
-	}
-	resp.RequiresReplace = omada.NormalizeMAC(req.StateValue.ValueString()) !=
-		omada.NormalizeMAC(req.PlanValue.ValueString())
-}

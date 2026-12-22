@@ -22,6 +22,7 @@ var (
 	_ resource.Resource                = &gatewayResource{}
 	_ resource.ResourceWithConfigure   = &gatewayResource{}
 	_ resource.ResourceWithImportState = &gatewayResource{}
+	_ resource.ResourceWithModifyPlan  = &gatewayResource{}
 )
 
 func NewGatewayResource() resource.Resource { return &gatewayResource{} }
@@ -97,7 +98,10 @@ func (r *gatewayResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Required:   true,
 				MarkdownDescription: "MAC address of the gateway, in any common spelling. " +
 					"See the `omada_devices` data source.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				// macKeepStateSpelling first: after an import, state holds the
+				// controller's spelling, and a raw comparison would replace the
+				// device over formatting. See planStateWhenNothingChanges.
+				PlanModifiers: []planmodifier.String{macKeepStateSpelling(), macRequiresReplace()},
 			},
 			"model": schema.StringAttribute{Computed: true, MarkdownDescription: "Hardware model. Read-only."},
 			"ip":    schema.StringAttribute{Computed: true, MarkdownDescription: "Management IP. Read-only."},
@@ -372,6 +376,12 @@ func (r *gatewayResource) Delete(_ context.Context, _ resource.DeleteRequest, re
 			"are unchanged. Resetting them on destroy would mean this provider guessing at defaults "+
 			"for the device the whole site routes through, which is not a guess worth making.",
 	)
+}
+
+// ModifyPlan plans nothing when only the MAC's spelling differs from state,
+// as it does right after an import. See planStateWhenNothingChanges.
+func (r *gatewayResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	planStateWhenNothingChanges(req, resp)
 }
 
 // ImportState takes the gateway MAC, or "<site>/<mac>".
