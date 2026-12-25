@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -110,6 +111,14 @@ type Config struct {
 	OpenAPIClientSecret string
 
 	SkipTLSVerify bool
+
+	// CACertificate, when set, is the PEM the controller's certificate must
+	// chain to, in place of the system trust store. A self-signed controller
+	// certificate can be given here as its own root.
+	CACertificate string
+	// TLSServerName is the name the certificate is checked against when it
+	// does not carry the host in URL.
+	TLSServerName string
 }
 
 // NewClient builds a client and performs the initial info + login handshake.
@@ -134,11 +143,15 @@ func NewClientWithOpenAPI(ctx context.Context, rawURL, username, password, openA
 func NewClientWithConfig(ctx context.Context, cfg Config) (*Client, error) {
 	rawURL, username, password := cfg.URL, cfg.Username, cfg.Password
 	openAPIClientID, openAPIClientSecret := cfg.OpenAPIClientID, cfg.OpenAPIClientSecret
-	skipTLSVerify := cfg.SkipTLSVerify
 
 	base := strings.TrimRight(rawURL, "/")
 	if _, err := url.Parse(base); err != nil {
 		return nil, fmt.Errorf("invalid controller url %q: %w", rawURL, err)
+	}
+
+	tlsConfig, err := tlsConfigFor(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	jar, err := cookiejar.New(nil)
@@ -146,9 +159,7 @@ func NewClientWithConfig(ctx context.Context, cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("creating cookie jar: %w", err)
 	}
 
-	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: skipTLSVerify}, //nolint:gosec // self-signed controller certs are the norm; gated by skip_tls_verify
-	}
+	transport := &http.Transport{TLSClientConfig: tlsConfig}
 
 	c := &Client{
 		baseURL:  base,
@@ -179,6 +190,21 @@ func NewClientWithConfig(ctx context.Context, cfg Config) (*Client, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+func tlsConfigFor(cfg Config) (*tls.Config, error) {
+	out := &tls.Config{InsecureSkipVerify: cfg.SkipTLSVerify, ServerName: cfg.TLSServerName} //nolint:gosec // self-signed controller certs are the norm; gated by skip_tls_verify
+	if cfg.CACertificate == "" {
+		return out, nil
+	}
+	if cfg.SkipTLSVerify {
+		return nil, fmt.Errorf("a CA certificate was given together with skip_tls_verify, which would ignore it")
+	}
+	out.RootCAs = x509.NewCertPool()
+	if !out.RootCAs.AppendCertsFromPEM([]byte(cfg.CACertificate)) {
+		return nil, fmt.Errorf("the CA certificate holds no PEM certificate")
+	}
+	return out, nil
 }
 
 // OmadacID returns the controller's own id, the one that prefixes every
