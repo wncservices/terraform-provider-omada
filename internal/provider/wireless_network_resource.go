@@ -36,6 +36,9 @@ func NewWirelessNetworkResource() resource.Resource { return &wirelessResource{}
 // ssidSecurityEnterprise is the SSID security code for WPA-Enterprise.
 const ssidSecurityEnterprise = 2
 
+// ssidSecurityPersonal is the SSID security code for WPA-Personal.
+const ssidSecurityPersonal = 3
+
 // ssidSecurityPPSK is the SSID security code for "PPSK without RADIUS".
 const ssidSecurityPPSK = 4
 
@@ -605,7 +608,26 @@ func (r *wirelessResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 	psk := cfg.PSK.ValueString()
-	if !plan.PSKRevision.IsNull() {
+	// An SSID coming from WPA-Enterprise has no key or PSK settings left to
+	// preserve, so send them all, and the key even at an unchanged revision.
+	fromEnterprise := state.Security.ValueInt64() == ssidSecurityEnterprise && plan.Security.ValueInt64() == ssidSecurityPersonal
+	if fromEnterprise {
+		if psk == "" {
+			resp.Diagnostics.AddAttributeError(path.Root("psk"), "Missing PSK",
+				"psk is required when an SSID changes from WPA-Enterprise to WPA-Personal.")
+			return
+		}
+		if plan.PSKVersion.IsUnknown() {
+			plan.PSKVersion = types.Int64Value(4)
+		}
+		if plan.PSKEncryption.IsUnknown() {
+			plan.PSKEncryption = types.Int64Value(3)
+		}
+		if plan.PSKGikRekey.IsUnknown() {
+			plan.PSKGikRekey = types.BoolValue(false)
+		}
+	}
+	if !plan.PSKRevision.IsNull() && !fromEnterprise {
 		if plan.PSKRevision.Equal(state.PSKRevision) {
 			psk = ""
 		} else if psk == "" {

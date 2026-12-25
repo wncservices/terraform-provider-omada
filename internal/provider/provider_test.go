@@ -993,6 +993,17 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 				writeEnvelope(w, -33235, msg, nil)
 				return
 			}
+			// Controller 6.4.0.53: a WPA-Personal SSID needs the whole pskSetting,
+			// which one coming from WPA-Enterprise no longer holds.
+			if in["security"] == float64(3) {
+				ps, _ := in["pskSetting"].(map[string]any)
+				for _, key := range []string{"securityKey", "versionPsk", "encryptionPsk", "gikRekeyPskEnable"} {
+					if ps == nil || ps[key] == nil {
+						writeEnvelope(w, -1001, "Invalid request parameters.", nil)
+						return
+					}
+				}
+			}
 			// Like the controller, drop the settings of the mode an SSID left.
 			if in["security"] == float64(2) {
 				delete(in, "pskSetting")
