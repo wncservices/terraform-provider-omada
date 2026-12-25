@@ -42,6 +42,17 @@ type MultiCastSetting struct {
 	FilterEnable    bool `json:"filterEnable"`
 }
 
+// WPASetting is the WPA-Enterprise (security=2) sub-object. The key names and
+// values were read from the 6.4 controller UI and accepted by a 6.4.0.53
+// software controller. The controller rejects a create without
+// gikRekeyEnable.
+type WPASetting struct {
+	RadiusProfileID string `json:"radiusProfileId"`
+	VersionEnt      int    `json:"versionEnt"`    // 2=WPA2, 3=WPA/WPA2, 4=WPA3
+	EncryptionEnt   int    `json:"encryptionEnt"` // 1=auto, 3=AES
+	GikRekey        bool   `json:"gikRekeyEnable"`
+}
+
 // VLANCustomConfig names which LAN network (omada_network) an SSID's VLAN tag
 // bridges to. LANNetworkID is the load-bearing field; the rest mirror it back
 // in shapes the controller expects (confirmed live across three existing
@@ -78,7 +89,7 @@ type WirelessNetwork struct {
 	Name       string `json:"name"`
 	WLANID     string `json:"wlanId"`
 	Band       int    `json:"band"`     // bitmask: 1=2.4, 2=5, 4=6 (7=all)
-	Security   int    `json:"security"` // 0=open, 3=WPA-Personal, 4=PPSK without RADIUS
+	Security   int    `json:"security"` // 0=open, 2=WPA-Enterprise, 3=WPA-Personal, 4=PPSK without RADIUS
 	Broadcast  bool   `json:"broadcast"`
 	VLANEnable bool   `json:"vlanEnable"`
 	VLANID     int    `json:"vlanId"`
@@ -100,6 +111,8 @@ type WirelessNetwork struct {
 	ProhibitWifiShare  bool `json:"prohibitWifiShare"`
 
 	PSKSetting PSKSetting `json:"pskSetting"`
+	// WPASetting is only reported for a security=2 SSID.
+	WPASetting *WPASetting `json:"wpaSetting,omitempty"`
 	// PPSKSetting names the omada_ppsk_profile of a security=4 SSID.
 	// Provisional: the key names are from TP-Link's Open API spec
 	// (SsidPpskSettingOpenApiVO), not yet confirmed on the web API.
@@ -140,7 +153,17 @@ func (c *Client) GetSSID(ctx context.Context, siteID, groupID, id string) (*Wire
 }
 
 // ssidDeepKeys are sub-objects that must be merged, never replaced.
-var ssidDeepKeys = []string{"pskSetting", "ppskSetting", "rateLimit", "ssidRateLimit", "rateAndBeaconCtrl", "multiCastSetting", "dhcpOption82", "vlanSetting"}
+var ssidDeepKeys = []string{"pskSetting", "wpaSetting", "ppskSetting", "rateLimit", "ssidRateLimit", "rateAndBeaconCtrl", "multiCastSetting", "dhcpOption82", "vlanSetting"}
+
+// defaultWPASetting fills the key the controller will not default. Without
+// gikRekeyEnable a 6.4 controller answers "-1 General error".
+func defaultWPASetting(fields map[string]any) {
+	if wpa, ok := fields["wpaSetting"].(map[string]any); ok {
+		if _, set := wpa["gikRekeyEnable"]; !set {
+			wpa["gikRekeyEnable"] = false
+		}
+	}
+}
 
 // CreateSSID creates an SSID (null result → resolved by name). psk, if given,
 // is placed under pskSetting.securityKey.
@@ -153,6 +176,7 @@ func (c *Client) CreateSSID(ctx context.Context, siteID, groupID string, fields 
 		ps["securityKey"] = psk
 		fields["pskSetting"] = ps
 	}
+	defaultWPASetting(fields)
 	name, _ := fields["name"].(string)
 	if err := c.Do(ctx, "POST", ssidsPath(siteID, groupID), fields, nil); err != nil {
 		return nil, fmt.Errorf("creating ssid: %w", err)
@@ -178,6 +202,7 @@ func (c *Client) UpdateSSID(ctx context.Context, siteID, groupID, id string, fie
 		return nil, err
 	}
 	mergeInto(cur, fields, ssidDeepKeys...)
+	defaultWPASetting(cur)
 	if psk != "" {
 		ps, _ := cur["pskSetting"].(map[string]any)
 		if ps == nil {
