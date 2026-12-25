@@ -45,6 +45,9 @@ type SettingDoc struct {
 	// manage. Confirmed safe on hardware: PATCHing only the writable subset is
 	// accepted and leaves these untouched.
 	ReadOnlyKeys []string
+	// Complete, when set, adds to an update body what the read does not return
+	// but the controller would otherwise drop.
+	Complete func(ctx context.Context, c *Client, siteID string, body map[string]any) error
 }
 
 // The singleton settings documents this provider manages. Every verb here was
@@ -56,7 +59,7 @@ var (
 	AttackDefenseSetting = SettingDoc{Path: "/setting/firewall/attackdefense", Verb: http.MethodPut}
 	// Note the verb: unlike the three above, dot1x takes PATCH and answers
 	// -1600 to PUT.
-	Dot1XSetting = SettingDoc{Path: "/setting/dot1x", Verb: http.MethodPatch}
+	Dot1XSetting = SettingDoc{Path: "/setting/dot1x", Verb: http.MethodPatch, Complete: keepDot1XPorts}
 	// Wireless MAC filtering. PUT.
 	MACFilterSetting = SettingDoc{Path: "/setting/firewall/macfilter", Verb: http.MethodPut}
 	// MAC-based authentication. PATCH, like dot1x.
@@ -159,6 +162,11 @@ func (c *Client) UpdateSetting(ctx context.Context, siteID string, doc SettingDo
 		delete(cur, k)
 	}
 	mergeInto(cur, fields)
+	if doc.Complete != nil {
+		if err := doc.Complete(ctx, c, siteID, cur); err != nil {
+			return fmt.Errorf("updating %s: %w", doc.Path, err)
+		}
+	}
 	if err := c.doSetting(ctx, doc.Verb, siteID, doc, cur, nil); err != nil {
 		return fmt.Errorf("updating %s: %w", doc.Path, err)
 	}

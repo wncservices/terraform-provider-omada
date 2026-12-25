@@ -1596,6 +1596,23 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 			"unmodelledKey": "keep-me",
 		},
 	}
+	// 802.1X port selection, as a 6.4 controller behaves: an update of the dot1x
+	// document replaces it, so a switch left out of `switches` is cleared, and
+	// only the candidates list reports it.
+	dot1xPorts := map[string]map[int]int{"00-00-5E-00-53-01": {}, "00-00-5E-00-53-02": {}}
+	mux.HandleFunc("/abc123/api/v2/sites/site-1/setting/dot1x/candidates", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		out := []any{}
+		for mac, sel := range dot1xPorts {
+			ports := []any{}
+			for p := 1; p <= 8; p++ {
+				ports = append(ports, map[string]any{"port": p, "authType": sel[p]})
+			}
+			out = append(out, map[string]any{"mac": mac, "type": "switch", "ports": ports})
+		}
+		writeEnvelope(w, 0, "", out)
+	})
 	// The gateway device document. PATCH is a genuine partial update on the real
 	// controller, so the mock applies only the keys it receives — a provider
 	// that sent a whole read-back document would clobber unrelated settings
@@ -2151,6 +2168,27 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 						writeEnvelope(w, -1001, "controller-owned key "+k+" must not be sent", nil)
 						return
 					}
+				}
+				// Off before and after: the controller answers success and keeps
+				// the old selection.
+				if suffix == "dot1x" && doc["enable"] != true && in["enable"] != true {
+					delete(in, "switches")
+				} else if suffix == "dot1x" {
+					for mac := range dot1xPorts {
+						dot1xPorts[mac] = map[int]int{}
+					}
+					list, _ := in["switches"].([]any)
+					for _, e := range list {
+						sw, _ := e.(map[string]any)
+						mac, _ := sw["mac"].(string)
+						for key, authType := range map[string]int{"dot1xPorts": 1, "singleMabAuthPorts": 2, "mabPorts": 3} {
+							ports, _ := sw[key].([]any)
+							for _, n := range ports {
+								dot1xPorts[mac][int(n.(float64))] = authType
+							}
+						}
+					}
+					delete(in, "switches")
 				}
 				for k, v := range in {
 					doc[k] = v

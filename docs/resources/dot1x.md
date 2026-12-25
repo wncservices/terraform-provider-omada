@@ -5,7 +5,8 @@ subcategory: ""
 description: |-
   Manages site-wide 802.1X port authentication.
   This is a singleton per site — import it with the site name rather than creating it. Attributes left unset are not written and keep whatever the controller already has.
-  ~> Enabling 802.1X can lock wired clients off the network. Any device that cannot authenticate against the configured RADIUS server loses its connection, which on a switch uplink can include the controller itself. The RADIUS profile and per-port 802.1X settings are not yet manageable from this provider, so treat enable = true as the last step of a change you have already staged in the controller UI.
+  Which switch ports enforce it is managed by omada_dot1x_ports; an update here keeps the current selection. Enabling needs radius_profile_id.
+  ~> Enforcing 802.1X can lock wired clients off the network. A device that cannot authenticate on an enforced port loses its connection, which on an uplink can include the path to the controller itself.
 ---
 
 # omada_dot1x (Resource)
@@ -14,7 +15,9 @@ Manages site-wide 802.1X port authentication.
 
 This is a singleton per site — import it with the site name rather than creating it. Attributes left unset are not written and keep whatever the controller already has.
 
-~> **Enabling 802.1X can lock wired clients off the network.** Any device that cannot authenticate against the configured RADIUS server loses its connection, which on a switch uplink can include the controller itself. The RADIUS profile and per-port 802.1X settings are not yet manageable from this provider, so treat `enable = true` as the last step of a change you have already staged in the controller UI.
+Which switch ports enforce it is managed by `omada_dot1x_ports`; an update here keeps the current selection. Enabling needs `radius_profile_id`.
+
+~> **Enforcing 802.1X can lock wired clients off the network.** A device that cannot authenticate on an enforced port loses its connection, which on an uplink can include the path to the controller itself.
 
 ## Example Usage
 
@@ -41,6 +44,8 @@ resource "omada_dot1x" "this" {
 - `auth_type` (Number) Authentication type (controller enum; `1` is the default).
 - `enable` (Boolean) Enable 802.1X authentication site-wide.
 - `mac_format` (Number) MAC address format used towards the RADIUS server (controller enum).
+- `nas_id` (String) NAS identifier sent to the RADIUS server, 1 to 31 characters.
+- `radius_profile_id` (String) The `omada_radius_profile` switches authenticate against. Required to enable.
 - `site` (String) Site name. Defaults to the primary site. Changing forces replacement.
 - `vlan_assign` (Boolean) Allow RADIUS to assign the client's VLAN.
 

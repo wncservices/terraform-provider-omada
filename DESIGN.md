@@ -393,6 +393,7 @@ preserved via read-modify-write.
 | `omada_static_route` | CRUD | live | update is `PUT` (`PATCH` → `-1600`) |
 | `omada_portal` | CRUD | live · subset | write-only `password`; bare-array list; PATCH RMW |
 | `omada_vpn` | CRUD | **read live, writes inferred** | see §5.2 |
+| `omada_dot1x_ports` | R/U (singleton) | **software controller only** | 802.1X port selection; `switches` is write-only on `/setting/dot1x` and replaced whole, read from `/setting/dot1x/candidates`; verified on 6.4.0.53 with switch records inserted into a lab database, no hardware; stacks unsupported |
 | `omada_mac_filter` | R/U (singleton) | live | master toggle only; entries live elsewhere |
 | `omada_attack_defense` | R/U (singleton) | live · subset | flood defense / packet anomaly / IP options; update is `PUT` |
 | `omada_ips_whitelist` | C/R/D | live | read at `/grid/`, write one level up; no update verb |
