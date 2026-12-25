@@ -39,6 +39,7 @@ provider "omada" {
 
 ### Optional
 
+- `ca_certificate` (String) PEM certificate(s) the controller's certificate must chain to, instead of the system trust store. For a self-signed controller certificate, give that certificate. Setting it turns verification on, so `skip_tls_verify = true` cannot be combined with it. May also be set via `OMADA_CA_CERTIFICATE`.
 - `openapi_client_id` (String) Client ID of an application registered under *Settings → Platform Integration → Open API*. Only needed for the few capabilities the controller exposes solely through its Open API. May also be set via `OMADA_OPENAPI_CLIENT_ID`.
 - `openapi_client_secret` (String, Sensitive) Client secret paired with `openapi_client_id`. May also be set via `OMADA_OPENAPI_CLIENT_SECRET`.
 
@@ -46,6 +47,7 @@ This is **not** the admin password: the controller refuses a web session on the 
 - `password` (String, Sensitive) Controller admin password. May also be set via `OMADA_PASSWORD`.
 - `site` (String) Default site name used by site-scoped resources when they don't set one explicitly. Defaults to the controller's **primary** site (real sites are often named e.g. `Home`, not `Default`). Controller 6.4 and later no longer report a primary site, so there the default only works when the controller has a single site. May also be set via `OMADA_SITE`.
 - `skip_tls_verify` (Boolean) Skip TLS verification of the controller's (typically self-signed) certificate. Defaults to `true`. May also be set via `OMADA_SKIP_TLS_VERIFY`.
+- `tls_server_name` (String) Name to check the controller's certificate against when it does not carry the host in `url`, for example a certificate without the controller's IP address. May also be set via `OMADA_TLS_SERVER_NAME`.
 - `totp_secret` (String, Sensitive) Authenticator-app (TOTP) secret for `username`, used only when the controller enforces two-factor authentication. Accepts the bare base32 secret or the whole `otpauth://` URL behind the enrolment QR code. May also be set via `OMADA_TOTP_SECRET`.
 
 A controller with 2FA enforced (*Global View → Settings → Account Security*) refuses a password-only login with error `-30165`, which no amount of retrying fixes. With this set, the provider answers the challenge the way the controller's own login page does. Only authenticator-app codes work — an account set up for emailed codes cannot be automated.
