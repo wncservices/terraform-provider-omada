@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -32,28 +33,35 @@ var (
 
 func NewWirelessNetworkResource() resource.Resource { return &wirelessResource{} }
 
+// ssidSecurityEnterprise is the SSID security code for WPA-Enterprise.
+const ssidSecurityEnterprise = 2
+
 // ssidSecurityPPSK is the SSID security code for "PPSK without RADIUS".
 const ssidSecurityPPSK = 4
 
 type wirelessResource struct{ data *providerData }
 
 type wirelessResourceModel struct {
-	ID           types.String `tfsdk:"id"`
-	Site         types.String `tfsdk:"site"`
-	SiteID       types.String `tfsdk:"site_id"`
-	WLANGroupID  types.String `tfsdk:"wlan_group_id"`
-	Name         types.String `tfsdk:"name"`
-	Band         types.Int64  `tfsdk:"band"`
-	Security     types.Int64  `tfsdk:"security"`
-	PSK          types.String `tfsdk:"psk"`
-	PSKRevision  types.Int64  `tfsdk:"psk_revision"`
-	PPSKProfile  types.String `tfsdk:"ppsk_profile_id"`
-	Broadcast    types.Bool   `tfsdk:"broadcast"`
-	VLANEnable   types.Bool   `tfsdk:"vlan_enable"`
-	VLANID       types.Int64  `tfsdk:"vlan_id"`
-	LANNetworkID types.String `tfsdk:"lan_network_id"`
-	GuestNet     types.Bool   `tfsdk:"guest_net"`
-	DeviceType   types.Int64  `tfsdk:"device_type"`
+	ID          types.String `tfsdk:"id"`
+	Site        types.String `tfsdk:"site"`
+	SiteID      types.String `tfsdk:"site_id"`
+	WLANGroupID types.String `tfsdk:"wlan_group_id"`
+	Name        types.String `tfsdk:"name"`
+	Band        types.Int64  `tfsdk:"band"`
+	Security    types.Int64  `tfsdk:"security"`
+	PSK         types.String `tfsdk:"psk"`
+	PSKRevision types.Int64  `tfsdk:"psk_revision"`
+	PPSKProfile types.String `tfsdk:"ppsk_profile_id"`
+
+	RadiusProfile        types.String `tfsdk:"radius_profile_id"`
+	EnterpriseVersion    types.Int64  `tfsdk:"enterprise_version"`
+	EnterpriseEncryption types.Int64  `tfsdk:"enterprise_encryption"`
+	Broadcast            types.Bool   `tfsdk:"broadcast"`
+	VLANEnable           types.Bool   `tfsdk:"vlan_enable"`
+	VLANID               types.Int64  `tfsdk:"vlan_id"`
+	LANNetworkID         types.String `tfsdk:"lan_network_id"`
+	GuestNet             types.Bool   `tfsdk:"guest_net"`
+	DeviceType           types.Int64  `tfsdk:"device_type"`
 
 	PortalEnable       types.Bool  `tfsdk:"portal_enable"`
 	AccessEnable       types.Bool  `tfsdk:"access_enable"`
@@ -111,11 +119,27 @@ func (r *wirelessResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			"wlan_group_id": schema.StringAttribute{Required: true, MarkdownDescription: "WLAN group this SSID belongs to. Changing forces replacement.", PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
 			"name":          schema.StringAttribute{Required: true, MarkdownDescription: "The SSID (network name)."},
 			"band":          schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(7), MarkdownDescription: "Radio band bitmask: 1=2.4GHz, 2=5GHz, 4=6GHz (7=all)."},
-			"security":      schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(3), MarkdownDescription: "Security mode: 0=open, 3=WPA-Personal (PSK), 4=PPSK without RADIUS (set `ppsk_profile_id`; WPA3-SAE is not supported, so `psk_version` defaults to `2`, WPA2, and the SSID cannot use 6 GHz)."},
+			"security":      schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(3), MarkdownDescription: "Security mode: 0=open, 2=WPA-Enterprise (set `radius_profile_id`), 3=WPA-Personal (PSK), 4=PPSK without RADIUS (set `ppsk_profile_id`; WPA3-SAE is not supported, so `psk_version` defaults to `2`, WPA2, and the SSID cannot use 6 GHz)."},
 			"ppsk_profile_id": schema.StringAttribute{
 				Optional: true, Computed: true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 				MarkdownDescription: "The `omada_ppsk_profile` whose keys this SSID accepts. Required when `security = 4`.",
+			},
+			"radius_profile_id": schema.StringAttribute{
+				Optional: true, Computed: true,
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+				MarkdownDescription: "The `omada_radius_profile` that authenticates clients. Required when `security = 2`.",
+			},
+			"enterprise_version": schema.Int64Attribute{
+				Optional: true, Computed: true,
+				Validators:          []validator.Int64{int64validator.Between(1, 4)},
+				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				MarkdownDescription: "WPA-Enterprise version when `security = 2`: 1=WPA, 2=WPA2 (default on create), 3=WPA/WPA2, 4=WPA3 (needs `pmf_mode = 1`).",
+			},
+			"enterprise_encryption": schema.Int64Attribute{
+				Optional: true, Computed: true,
+				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				MarkdownDescription: "WPA-Enterprise encryption when `security = 2`: 1=auto, 3=AES (default on create).",
 			},
 			"psk": schema.StringAttribute{
 				Optional:  true,
@@ -293,6 +317,9 @@ func (r *wirelessResource) fields(m wirelessResourceModel) map[string]any {
 		}
 	}
 	sub("pskSetting", func(o map[string]any) {
+		if m.Security.ValueInt64() == ssidSecurityEnterprise {
+			return
+		}
 		if !m.PSKVersion.IsNull() && !m.PSKVersion.IsUnknown() {
 			o["versionPsk"] = m.PSKVersion.ValueInt64()
 		}
@@ -303,6 +330,19 @@ func (r *wirelessResource) fields(m wirelessResourceModel) map[string]any {
 			o["gikRekeyPskEnable"] = m.PSKGikRekey.ValueBool()
 		}
 	})
+	if m.Security.ValueInt64() == ssidSecurityEnterprise {
+		sub("wpaSetting", func(o map[string]any) {
+			if !m.RadiusProfile.IsNull() && !m.RadiusProfile.IsUnknown() {
+				o["radiusProfileId"] = m.RadiusProfile.ValueString()
+			}
+			if !m.EnterpriseVersion.IsNull() && !m.EnterpriseVersion.IsUnknown() {
+				o["versionEnt"] = m.EnterpriseVersion.ValueInt64()
+			}
+			if !m.EnterpriseEncryption.IsNull() && !m.EnterpriseEncryption.IsUnknown() {
+				o["encryptionEnt"] = m.EnterpriseEncryption.ValueInt64()
+			}
+		})
+	}
 	sub("rateLimit", func(o map[string]any) {
 		if !m.RateLimitDown.IsNull() && !m.RateLimitDown.IsUnknown() {
 			o["downLimitEnable"] = m.RateLimitDown.ValueBool()
@@ -391,6 +431,16 @@ func (r *wirelessResource) apply(w *omada.WirelessNetwork, m *wirelessResourceMo
 	m.WanAccess = types.BoolValue(w.WanAccess)
 	m.ProhibitWifiShare = types.BoolValue(w.ProhibitWifiShare)
 
+	if e := w.WPASetting; e != nil && w.Security == ssidSecurityEnterprise {
+		m.RadiusProfile = types.StringValue(e.RadiusProfileID)
+		m.EnterpriseVersion = types.Int64Value(int64(e.VersionEnt))
+		m.EnterpriseEncryption = types.Int64Value(int64(e.EncryptionEnt))
+	} else {
+		m.RadiusProfile = types.StringNull()
+		m.EnterpriseVersion = types.Int64Null()
+		m.EnterpriseEncryption = types.Int64Null()
+	}
+
 	m.PSKVersion = types.Int64Value(int64(w.PSKSetting.VersionPsk))
 	if id := w.PPSKSetting.ProfileID; id != "" {
 		m.PPSKProfile = types.StringValue(id)
@@ -457,6 +507,10 @@ func applyCreateDefaults(m *wirelessResourceModel) {
 	if m.Security.ValueInt64() == ssidSecurityPPSK {
 		// PPSK without RADIUS refuses WPA3-SAE (-33235), the WPA-Personal default.
 		i(&m.PSKVersion, 2)
+	}
+	if m.Security.ValueInt64() == ssidSecurityEnterprise {
+		i(&m.EnterpriseVersion, 2)
+		i(&m.EnterpriseEncryption, 3)
 	}
 	i(&m.PSKVersion, 4)
 	i(&m.PSKEncryption, 3)
@@ -565,6 +619,14 @@ func (r *wirelessResource) Update(ctx context.Context, req resource.UpdateReques
 		resp.Diagnostics.AddError("Unable to resolve site", err.Error())
 		return
 	}
+	if plan.Security.ValueInt64() == ssidSecurityEnterprise && state.Security.ValueInt64() != ssidSecurityEnterprise {
+		if plan.EnterpriseVersion.IsUnknown() {
+			plan.EnterpriseVersion = types.Int64Value(2)
+		}
+		if plan.EnterpriseEncryption.IsUnknown() {
+			plan.EnterpriseEncryption = types.Int64Value(3)
+		}
+	}
 	updated, err := r.data.client.UpdateSSID(ctx, siteID, plan.WLANGroupID.ValueString(), plan.ID.ValueString(), r.fields(plan), psk)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to update SSID", err.Error())
@@ -575,12 +637,63 @@ func (r *wirelessResource) Update(ctx context.Context, req resource.UpdateReques
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
+// planSecurityMode settles the attributes that belong to one security mode when
+// the mode is not, or was not, WPA-Enterprise. The controller drops the settings
+// of the mode an SSID leaves, so carrying the old values over in the plan would
+// end the apply in an inconsistent result.
+func (r *wirelessResource) planSecurityMode(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	var security, previous types.Int64
+	resp.Diagnostics.Append(resp.Plan.GetAttribute(ctx, path.Root("security"), &security)...)
+	if !req.State.Raw.IsNull() {
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("security"), &previous)...)
+	}
+	if resp.Diagnostics.HasError() || security.IsUnknown() {
+		return
+	}
+	enterprise := security.ValueInt64() == ssidSecurityEnterprise
+	changed := !req.State.Raw.IsNull() && !security.Equal(previous)
+
+	for name, unknown := range map[string]attr.Value{
+		"radius_profile_id":     types.StringUnknown(),
+		"enterprise_version":    types.Int64Unknown(),
+		"enterprise_encryption": types.Int64Unknown(),
+	} {
+		configured := !configIsNull(ctx, req, resp, name)
+		switch {
+		case !enterprise && configured:
+			resp.Diagnostics.AddAttributeError(path.Root(name), "Enterprise attribute without WPA-Enterprise",
+				name+" applies only to security = 2.")
+		case !enterprise && name == "radius_profile_id":
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(name), types.StringNull())...)
+		case !enterprise:
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(name), types.Int64Null())...)
+		case changed && !configured:
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(name), unknown)...)
+		}
+	}
+	if !enterprise {
+		return
+	}
+	if (req.State.Raw.IsNull() || changed) && configIsNull(ctx, req, resp, "radius_profile_id") {
+		resp.Diagnostics.AddAttributeError(path.Root("radius_profile_id"), "Missing radius_profile_id",
+			"radius_profile_id is required when security is 2 (WPA-Enterprise).")
+	}
+}
+
+func configIsNull(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, name string) bool {
+	var v attr.Value
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(name), &v)...)
+	return v == nil || v.IsNull()
+}
+
 // Reject a known missing key during planning, and recheck it during apply
 // because ephemeral values may be unknown or different at plan time.
 func (r *wirelessResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return // destroy
 	}
+	r.planSecurityMode(ctx, req, resp)
+
 	var revision, previous types.Int64
 	var psk types.String
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("psk_revision"), &revision)...)
