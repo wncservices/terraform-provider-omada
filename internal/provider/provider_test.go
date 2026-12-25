@@ -2169,7 +2169,11 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 						return
 					}
 				}
-				if suffix == "dot1x" {
+				// Off before and after: the controller answers success and keeps
+				// the old selection.
+				if suffix == "dot1x" && doc["enable"] != true && in["enable"] != true {
+					delete(in, "switches")
+				} else if suffix == "dot1x" {
 					for mac := range dot1xPorts {
 						dot1xPorts[mac] = map[int]int{}
 					}

@@ -64,6 +64,9 @@ func (r *dot1xPortsResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"instance per site and `switches` **must list every switch**, with empty sets for a switch " +
 			"that enforces nothing. A port in no set is not enforced. Destroying the resource leaves " +
 			"the selection as it is.\n\n" +
+			"~> **The controller ignores a changed selection while 802.1X is off** and still reports " +
+			"success; the provider turns that into an error. Enable first (`depends_on` the `omada_dot1x` " +
+			"resource), and clear ports in one apply before disabling in the next.\n\n" +
 			"~> **Enforcing on the wrong port cuts off what is behind it**, including the controller. " +
 			"Stacked switches are not supported.",
 		Attributes: map[string]schema.Attribute{

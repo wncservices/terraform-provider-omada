@@ -5,14 +5,23 @@ package provider
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 )
 
-const dot1xSwitches = `
+const dot1xOn = `
+resource "omada_dot1x" "this" {
+  enable            = true
+  radius_profile_id = "radius-1"
+  nas_id            = "example-nas"
+}`
+
+const dot1xSwitches = dot1xOn + `
 resource "omada_dot1x_ports" "this" {
+  depends_on = [omada_dot1x.this]
   switches = {
     "00-00-5E-00-53-01" = { dot1x_ports = [2], mab_ports = [4], hybrid_ports = [3] }
     "00-00-5E-00-53-02" = {}
@@ -34,12 +43,8 @@ func TestAccDot1XPortsResource(t *testing.T) {
 				Check:            resource.TestCheckResourceAttr("omada_dot1x_ports.this", "switches.00-00-5E-00-53-01.dot1x_ports.#", "1"),
 			},
 			{
-				Config: testProviderConfig(srv.URL) + dot1xSwitches + `
-resource "omada_dot1x" "this" {
-  enable            = true
-  radius_profile_id = "radius-1"
-  nas_id            = "example-nas"
-}`,
+				// An omada_dot1x update on its own must keep the selection.
+				Config:           testProviderConfig(srv.URL) + strings.Replace(dot1xSwitches, "example-nas", "other-nas", 1),
 				ConfigPlanChecks: empty,
 			},
 			{
@@ -47,6 +52,17 @@ resource "omada_dot1x" "this" {
 				ImportState:       true,
 				ImportStateId:     "Default",
 				ImportStateVerify: true,
+			},
+			{
+				Config: testProviderConfig(srv.URL) + strings.Replace(dot1xOn, "= true", "= false", 1) + `
+resource "omada_dot1x_ports" "this" {
+  depends_on = [omada_dot1x.this]
+  switches = {
+    "00-00-5E-00-53-01" = {}
+    "00-00-5E-00-53-02" = {}
+  }
+}`,
+				ExpectError: regexp.MustCompile(`not applied`),
 			},
 			{
 				Config: testProviderConfig(srv.URL) + `

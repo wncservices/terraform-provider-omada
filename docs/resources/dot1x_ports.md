@@ -5,6 +5,7 @@ subcategory: ""
 description: |-
   Manages which switch ports enforce 802.1X (Settings → Authentication → 802.1X). Whether 802.1X is on at all, and its RADIUS profile, are omada_dot1x.
   The controller stores one selection per site and replaces it as a whole, so there is one instance per site and switches must list every switch, with empty sets for a switch that enforces nothing. A port in no set is not enforced. Destroying the resource leaves the selection as it is.
+  ~> The controller ignores a changed selection while 802.1X is off and still reports success; the provider turns that into an error. Enable first (depends_on the omada_dot1x resource), and clear ports in one apply before disabling in the next.
   ~> Enforcing on the wrong port cuts off what is behind it, including the controller. Stacked switches are not supported.
 ---
 
@@ -13,6 +14,8 @@ description: |-
 Manages which switch ports enforce 802.1X (Settings → Authentication → 802.1X). Whether 802.1X is on at all, and its RADIUS profile, are `omada_dot1x`.
 
 The controller stores one selection per site and replaces it as a whole, so there is one instance per site and `switches` **must list every switch**, with empty sets for a switch that enforces nothing. A port in no set is not enforced. Destroying the resource leaves the selection as it is.
+
+~> **The controller ignores a changed selection while 802.1X is off** and still reports success; the provider turns that into an error. Enable first (`depends_on` the `omada_dot1x` resource), and clear ports in one apply before disabling in the next.
 
 ~> **Enforcing on the wrong port cuts off what is behind it**, including the controller. Stacked switches are not supported.
 
