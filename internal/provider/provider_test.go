@@ -179,6 +179,12 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 	profNext := 1
 	const netBase = "/abc123/api/v2/sites/site-1/setting/lan/networks"
 
+	mux.HandleFunc("/debug/lanNetworks", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = json.NewEncoder(w).Encode(networks)
+	})
+
 	// Collection: GET (list) + POST (create).
 	mux.HandleFunc(netBase, func(w http.ResponseWriter, r *http.Request) {
 		if !requireToken(w, r) {

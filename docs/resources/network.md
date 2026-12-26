@@ -56,13 +56,16 @@ resource "omada_network" "cameras" {
 - `all_lan` (Boolean) Applies to all LANs.
 - `application` (Number) Application code.
 - `arp_detection_enable` (Boolean) ARP inspection/detection.
-- `dhcp_dns_mode` (String) DHCP DNS mode, e.g. `auto`.
+- `dhcp_dns_mode` (String) DHCP DNS mode: `auto`, or `manual` to hand out `dhcp_primary_dns` and `dhcp_secondary_dns`.
 - `dhcp_enabled` (Boolean) Enable the DHCP server on this network.
 - `dhcp_end` (String) Last address of the DHCP pool.
+- `dhcp_gateway` (String) Default gateway handed to DHCP clients instead of the network's own address. Set `""` to go back to that address; omit to keep what the controller has.
 - `dhcp_guard_enable` (Boolean) Rogue-DHCP protection (distinct from the DHCP server).
 - `dhcp_l2_relay_enable` (Boolean) DHCP L2 relay.
 - `dhcp_lease_time` (Number) DHCP lease time (minutes).
 - `dhcp_options` (Attributes List) DHCP options handed out on this network (e.g. code 138 for a controller address). (see [below for nested schema](#nestedatt--dhcp_options))
+- `dhcp_primary_dns` (String) First DNS server when `dhcp_dns_mode = "manual"`.
+- `dhcp_secondary_dns` (String) Second DNS server when `dhcp_dns_mode = "manual"`.
 - `dhcp_start` (String) First address of the DHCP pool.
 - `dhcpv6_guard_enable` (Boolean) Rogue-DHCPv6 protection.
 - `fast_leave_enable` (Boolean) IGMP fast-leave.
