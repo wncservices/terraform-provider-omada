@@ -89,12 +89,18 @@ type DHCPOption struct {
 // DHCPSettings is the nested DHCP server config. Note: distinct from dhcpGuard,
 // which is rogue-DHCP protection.
 type DHCPSettings struct {
-	Enable      bool         `json:"enable"`
-	IPAddrStart string       `json:"ipaddrStart"`
-	IPAddrEnd   string       `json:"ipaddrEnd"`
-	LeaseTime   int          `json:"leasetime"`
-	DNSMode     string       `json:"dhcpns"`
-	Options     []DHCPOption `json:"options"`
+	Enable      bool   `json:"enable"`
+	IPAddrStart string `json:"ipaddrStart"`
+	IPAddrEnd   string `json:"ipaddrEnd"`
+	LeaseTime   int    `json:"leasetime"`
+	DNSMode     string `json:"dhcpns"`
+	// PrimaryDNS and SecondaryDNS apply when DNSMode is "manual".
+	PrimaryDNS   string `json:"priDns"`
+	SecondaryDNS string `json:"sndDns"`
+	// Gateway replaces the default gateway handed to clients. Absent means the
+	// network's own gateway address.
+	Gateway string       `json:"gateway"`
+	Options []DHCPOption `json:"options"`
 }
 
 // Network is a LAN network (VLAN interface) on a site. Field mappings verified
@@ -456,6 +462,11 @@ func (c *Client) UpdateNetwork(ctx context.Context, siteID, id string, fields ma
 			}
 		}
 		cur[k] = v
+	}
+	// The controller refuses an empty gateway ("Invalid DHCP Gateway IP");
+	// leaving the key out is how the network's own address is restored.
+	if dhcp, ok := cur["dhcpSettings"].(map[string]any); ok && dhcp["gateway"] == "" {
+		delete(dhcp, "gateway")
 	}
 	// The IPv6 block is asymmetric: the web API's GET returns it as `{enable}`
 	// only, but its PATCH rejects the object unless `proto` is present

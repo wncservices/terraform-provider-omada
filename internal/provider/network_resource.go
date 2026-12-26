@@ -66,6 +66,10 @@ type networkResourceModel struct {
 	DHCPLeaseTime types.Int64  `tfsdk:"dhcp_lease_time"`
 	DHCPDNSMode   types.String `tfsdk:"dhcp_dns_mode"`
 	DHCPOptions   types.List   `tfsdk:"dhcp_options"`
+
+	DHCPGateway      types.String `tfsdk:"dhcp_gateway"`
+	DHCPPrimaryDNS   types.String `tfsdk:"dhcp_primary_dns"`
+	DHCPSecondaryDNS types.String `tfsdk:"dhcp_secondary_dns"`
 }
 
 var dhcpOptionAttrTypes = map[string]attr.Type{
@@ -271,7 +275,13 @@ func (r *networkResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"dhcp_start":      schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "First address of the DHCP pool."},
 			"dhcp_end":        schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "Last address of the DHCP pool."},
 			"dhcp_lease_time": i("DHCP lease time (minutes)."),
-			"dhcp_dns_mode":   schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "DHCP DNS mode, e.g. `auto`."},
+			"dhcp_dns_mode":   schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "DHCP DNS mode: `auto`, or `manual` to hand out `dhcp_primary_dns` and `dhcp_secondary_dns`."},
+			"dhcp_gateway": schema.StringAttribute{
+				Optional: true, Computed: true,
+				MarkdownDescription: "Default gateway handed to DHCP clients instead of the network's own address. Set `\"\"` to go back to that address; omit to keep what the controller has.",
+			},
+			"dhcp_primary_dns":   schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "First DNS server when `dhcp_dns_mode = \"manual\"`."},
+			"dhcp_secondary_dns": schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "Second DNS server when `dhcp_dns_mode = \"manual\"`."},
 			"dhcp_options": schema.ListNestedAttribute{
 				MarkdownDescription: "DHCP options handed out on this network (e.g. code 138 for a controller address).",
 				Optional:            true, Computed: true,
@@ -397,6 +407,15 @@ func (r *networkResource) fieldsFrom(ctx context.Context, m networkResourceModel
 	if !m.DHCPDNSMode.IsNull() && !m.DHCPDNSMode.IsUnknown() && m.DHCPDNSMode.ValueString() != "" {
 		dhcp["dhcpns"] = m.DHCPDNSMode.ValueString()
 	}
+	for key, v := range map[string]types.String{"priDns": m.DHCPPrimaryDNS, "sndDns": m.DHCPSecondaryDNS} {
+		if !v.IsNull() && !v.IsUnknown() && v.ValueString() != "" {
+			dhcp[key] = v.ValueString()
+		}
+	}
+	// "" is sent through: the client turns it into "no override".
+	if !m.DHCPGateway.IsNull() && !m.DHCPGateway.IsUnknown() {
+		dhcp["gateway"] = m.DHCPGateway.ValueString()
+	}
 	if !m.DHCPOptions.IsNull() && !m.DHCPOptions.IsUnknown() {
 		var opts []dhcpOptionModel
 		diags.Append(m.DHCPOptions.ElementsAs(ctx, &opts, false)...)
@@ -446,6 +465,9 @@ func (r *networkResource) apply(ctx context.Context, n *omada.Network, m *networ
 	m.DHCPEnd = types.StringValue(n.DHCPSettings.IPAddrEnd)
 	m.DHCPLeaseTime = types.Int64Value(int64(n.DHCPSettings.LeaseTime))
 	m.DHCPDNSMode = types.StringValue(n.DHCPSettings.DNSMode)
+	m.DHCPGateway = types.StringValue(n.DHCPSettings.Gateway)
+	m.DHCPPrimaryDNS = types.StringValue(n.DHCPSettings.PrimaryDNS)
+	m.DHCPSecondaryDNS = types.StringValue(n.DHCPSettings.SecondaryDNS)
 
 	ids := n.InterfaceIDs
 	if ids == nil {
