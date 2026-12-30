@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -173,6 +174,8 @@ func (r *dhcpReservationResource) Create(ctx context.Context, req resource.Creat
 	cur, err := r.data.client.CreateDHCPReservation(ctx, siteID, plan.toAPI())
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to create dhcp reservation", err.Error())
+	}
+	if cur == nil {
 		return
 	}
 	plan.refresh(cur)
@@ -191,8 +194,12 @@ func (r *dhcpReservationResource) Read(ctx context.Context, req resource.ReadReq
 		return
 	}
 	cur, err := r.data.client.GetDHCPReservationByMAC(ctx, siteID, state.MAC.ValueString())
-	if err != nil {
+	if errors.Is(err, omada.ErrNotFound) {
 		resp.State.RemoveResource(ctx)
+		return
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read dhcp reservation", err.Error())
 		return
 	}
 	state.refresh(cur)

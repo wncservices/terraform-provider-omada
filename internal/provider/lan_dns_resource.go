@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -245,8 +246,12 @@ func (r *lanDNSResource) Read(ctx context.Context, req resource.ReadRequest, res
 		}
 	}
 	rec, err := r.data.client.GetLanDNS(ctx, siteID, state.ID.ValueString())
-	if err != nil {
+	if errors.Is(err, omada.ErrNotFound) {
 		resp.State.RemoveResource(ctx)
+		return
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read lan dns", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(r.apply(ctx, rec, &state)...)

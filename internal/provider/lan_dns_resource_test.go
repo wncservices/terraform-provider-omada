@@ -15,13 +15,24 @@ import (
 // TestAccLanDNSResource drives create → import → update of omada_lan_dns against
 // the in-test mock controller. Requires TF_ACC=1; no real hardware.
 func TestAccLanDNSResource(t *testing.T) {
-	srv := newMockController(t)
+	testAccLanDNSResource(t, testProviderConfig)
+}
+
+// TestAccLanDNSResourceOpenAPI runs the same steps with prefer_openapi, against a mock whose
+// web-API route for the resource is blocked, so every call must have gone
+// through the Open API.
+func TestAccLanDNSResourceOpenAPI(t *testing.T) {
+	testAccLanDNSResource(t, testProviderConfigPreferOpenAPI, withOpenAPIStrict())
+}
+
+func testAccLanDNSResource(t *testing.T, providerConfig func(string) string, opts ...mockOption) {
+	srv := newMockController(t, opts...)
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{ // create
-				Config: testProviderConfig(srv.URL) + `
+				Config: providerConfig(srv.URL) + `
 resource "omada_lan_dns" "test" {
   name            = "nas"
   domain          = "nas.example.internal"
@@ -43,7 +54,7 @@ resource "omada_lan_dns" "test" {
 				ImportStateVerify: true,
 			},
 			{ // update: change domain + add an alias
-				Config: testProviderConfig(srv.URL) + `
+				Config: providerConfig(srv.URL) + `
 resource "omada_lan_dns" "test" {
   name            = "nas"
   domain          = "storage.example.internal"

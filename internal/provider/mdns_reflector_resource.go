@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -142,8 +143,12 @@ func (r *mdnsResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		}
 	}
 	n, err := r.data.client.GetMDNS(ctx, siteID, state.ID.ValueString())
-	if err != nil {
+	if errors.Is(err, omada.ErrNotFound) {
 		resp.State.RemoveResource(ctx)
+		return
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read mdns reflector", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(r.apply(ctx, n, &state)...)

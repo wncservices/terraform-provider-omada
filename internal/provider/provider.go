@@ -35,6 +35,7 @@ type OmadaProviderModel struct {
 
 	OpenAPIClientID     types.String `tfsdk:"openapi_client_id"`
 	OpenAPIClientSecret types.String `tfsdk:"openapi_client_secret"`
+	PreferOpenAPI       types.Bool   `tfsdk:"prefer_openapi"`
 }
 
 func New(version string) func() provider.Provider {
@@ -95,6 +96,19 @@ func (p *OmadaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp
 					"`OMADA_OPENAPI_CLIENT_SECRET`.\n\n" +
 					"This is **not** the admin password: the controller refuses a web session on the Open " +
 					"API with error `-44116`, so the two credential sets are genuinely separate.",
+			},
+			"prefer_openapi": schema.BoolAttribute{
+				Optional: true,
+				MarkdownDescription: "Send the resources that have an Open API mapping to the controller's " +
+					"Open API instead of its web API. Requires `openapi_client_id` and " +
+					"`openapi_client_secret`. Defaults to `false`. May also be set via " +
+					"`OMADA_PREFER_OPENAPI`.\n\n" +
+					"Resources with an Open API mapping so far: `omada_lan_dns`, `omada_static_route`, " +
+					"`omada_mdns_reflector` and `omada_dhcp_reservation`. Everything else keeps using " +
+					"the web API either way, so `username` and `password` are still required.\n\n" +
+					"~> **Experimental.** Each mapping follows TP-Link's published Open API " +
+					"specification and has been confirmed against a 6.3 controller; other versions " +
+					"are untested. Switching surfaces does not change resource IDs or state.",
 			},
 			"skip_tls_verify": schema.BoolAttribute{
 				MarkdownDescription: "Skip TLS verification of the controller's (typically self-signed) certificate. Defaults to `true`. May also be set via `OMADA_SKIP_TLS_VERIFY`.",
@@ -165,6 +179,19 @@ func (p *OmadaProvider) Configure(ctx context.Context, req provider.ConfigureReq
 			"Missing Open API client ID",
 			"`openapi_client_secret` was set without `openapi_client_id`; the Open API needs both.")
 	}
+	preferOpenAPI := false
+	if !config.PreferOpenAPI.IsNull() {
+		preferOpenAPI = config.PreferOpenAPI.ValueBool()
+	} else if v := os.Getenv("OMADA_PREFER_OPENAPI"); v == "true" || v == "1" {
+		preferOpenAPI = true
+	}
+	if preferOpenAPI && openAPIID == "" {
+		resp.Diagnostics.AddAttributeError(pathRoot("prefer_openapi"),
+			"Open API credentials required",
+			"`prefer_openapi` sends resources to the controller's Open API, which needs its own "+
+				"credentials: set `openapi_client_id` and `openapi_client_secret` (or "+
+				"OMADA_OPENAPI_CLIENT_ID and OMADA_OPENAPI_CLIENT_SECRET).")
+	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -176,6 +203,7 @@ func (p *OmadaProvider) Configure(ctx context.Context, req provider.ConfigureReq
 		TOTPSecret:          totpSecret,
 		OpenAPIClientID:     openAPIID,
 		OpenAPIClientSecret: openAPISecret,
+		PreferOpenAPI:       preferOpenAPI,
 		SkipTLSVerify:       skipTLS,
 	})
 	if err != nil {

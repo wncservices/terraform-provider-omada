@@ -21,10 +21,13 @@ Software Controller), driving the controller's **undocumented web API**
 That choice is the single fact that explains most of this codebase. TP-Link
 publishes no specification for the web API, so every endpoint, verb and payload
 shape here was learned from the UI and confirmed against a real controller. The
-alternative — TP-Link's documented Open API — covers far less; the web API is
-the only surface with full configuration coverage, including gateway, firewall
-and site settings. A handful of capabilities exist *only* on the Open API, so the
-provider speaks both (§2.7).
+alternative — TP-Link's documented Open API — covered far less when this
+provider started. That is no longer true: the 6.3 specification lists ~1,780
+operations and has an endpoint for nearly every resource here. The provider
+speaks both: a handful of capabilities exist *only* on the Open API (§2.7), and
+resources are being moved over one at a time behind the `prefer_openapi` opt-in
+(§2.7c). The migration plan and per-resource coverage map are in
+[`OPENAPI_MIGRATION_PLAN.md`](OPENAPI_MIGRATION_PLAN.md).
 
 Three consequences run through everything below:
 
@@ -294,6 +297,63 @@ apart because they fail differently:
   settings scaffold carries an `OpenAPI bool` on `SettingDoc` for this, and
   `doSetting` dispatches on it.
 
+### 2.7c Moving a resource to the Open API (`internal/omada/surface.go`)
+
+A third shape: **dual-surface**. The resource works on either API, and the
+client picks one for the whole run: the Open API when the practitioner set
+`prefer_openapi` *and* configured Open API credentials, the web API otherwise.
+It is opt-in because every mapping starts out taken from TP-Link's spec, and
+the spec and a live controller have disagreed before (§5.5). It becomes the
+default for a resource only once that resource is confirmed live.
+
+For the simple collections, the Open API serves **the same object** as the web
+API, and IDs are the same on both surfaces, so state carries across a switch
+with no migration. What differs, per resource:
+
+- **Path.** Often identical below `/sites/{siteId}` (`/setting/lan/dns`),
+  sometimes renamed (`/setting/transmission/staticRoutings` →
+  `/routing/static-routings`).
+- **Pagination.** `page`/`pageSize`, not `currentPage`/`currentPageSize`, and
+  mandatory (`listAllOpenAPI`).
+- **Verb.** mDNS and DHCP reservations update with PATCH on the Open API, PUT
+  on the web API.
+- **Body.** Occasionally a key moves: mDNS `profileIds` sits at the top level
+  on the Open API and inside `ap` on the web API.
+- **Ownership.** Occasionally a field is not the object's own. A DHCP
+  reservation's `name` is its *client's* display name (it equals `clientName`
+  on every live reservation). The web API renames the client when a
+  reservation is written with a `name`; the Open API silently ignores `name` in
+  the reservation body, so the client renames it with a separate
+  `PATCH /clients/{mac}/name`. The read check below could not see this
+  (both surfaces return the same document), and only the write test showed it.
+
+A resource opts in by describing its collection with `c.endpoint(site,
+webSuffix, openSuffix)` and sending every call through `c.send`/`listEndpoint`.
+Where the verb differs, `e.pick(web, open)` chooses it; where the body differs,
+a per-surface body type does the translation and the rest of the client and the
+Terraform schema stay as they were.
+
+**Testing.** The mock serves the Open API side as a facade over the web handler
+that holds the state (`internal/provider/openapi_mock_test.go`). It enforces the
+spec's contract (access token, verbs, mandatory paging, allowed and required
+body keys) and translates to the web shape. Each moved resource's acceptance
+test runs twice: once as before, and once with `prefer_openapi` against
+`withOpenAPIStrict()`, which makes the resource's web routes answer `-1600`, so
+the run can only pass if it really went through the Open API. Add the
+resource's row to `openAPIMockRoutes` and both happen.
+
+**Live confirmation** comes in two halves. Reads: `TestLiveSurfaceParity` in
+`internal/omada/surface_live_test.go` lists each moved resource through both
+surfaces and compares them object by object (GETs only; add the resource to its
+table). First run, on a 6.3 controller: LAN DNS, mDNS and DHCP reservations
+identical; the static route list is reachable but had nothing to compare.
+Writes: an apply with `prefer_openapi` against throwaway objects (a disabled
+LAN DNS record on `.invalid`, a disabled static route to a TEST-NET range, a
+disabled mDNS rule, a reservation for a locally administered MAC): create →
+plan clean → state rm + import → update → plan clean on **both** surfaces →
+destroy → parity counts back to where they started. Run on a
+6.3 controller; all four passed after the DHCP name fix above.
+
 ### 2.7a `site` must be Optional **and** Computed
 
 Every resource takes an optional `site`, and it forces replacement. Declaring it
@@ -374,23 +434,27 @@ tests use `ImportStateVerifyIgnore` for those attributes.
 Legend: **live** = exact endpoint + verbs confirmed against a real v6.2 controller
 with a throwaway object; **mock** = has acceptance-test coverage against the
 in-process mock; **subset** = a practical field subset is modelled, the rest
-preserved via read-modify-write.
+preserved via read-modify-write. **Open API: mock** = the resource also runs
+on the Open API under `prefer_openapi` (§2.7c), tested against the mock only;
+**reads live** = `TestLiveSurfaceParity` (`-tags live`, GETs only) found both
+surfaces return identical objects on a real controller; it reads **Open API:
+live** once writes are confirmed too.
 
 | Resource / data source | CRUD | Verified | Notes |
 |---|---|---|---|
 | `omada_network` | C/I/R/U/D | live | create routes by purpose: `interface` via the Open API, `vlan` via the web API (gateway-less sites) — see §5.1; `ipv6` nested attribute covers "Get from Prefix Delegation" (`proto = "rdnss"`) only — the other IPv6 Interface Type modes (DHCPv6, SLAAC+Stateless DHCP, Pass-Through) are unverified |
-| `omada_lan_dns` | CRUD | live | |
+| `omada_lan_dns` | CRUD | live · Open API: live | dual-surface (§2.7c); identical body on both |
 | `omada_port_forward` | CRUD | live | |
 | `omada_ip_group` | CRUD | live | delete path is `/groups/{type}/{id}` |
 | `omada_port_group` | CRUD | live | type-1 group; ACL ref via `*_type = 2` |
 | `omada_firewall_acl` | CRUD | live | ACL type auto-discovered on import; custom ports/devices sent empty (§5.3); `connection_states` sets gateway `stateMode` 1 + `states` (v6.3) |
 | `omada_firewall_acl_order` | C/I/R/U | live · gateway only | `POST /cmd/acls/modifyIndex`, a permutation of the positions the listed rules already hold; delete is a no-op; `type` restricted to `gateway` until switch/EAP are verified; the rule's own `PUT` ignores `index` (mock reproduces it) |
 | `omada_wlan_group` | CRUD | live | |
-| `omada_mdns_reflector` | CRUD | live | |
+| `omada_mdns_reflector` | CRUD | live · Open API: live | dual-surface (§2.7c); Open API updates with `PATCH` and keeps `profileIds` at the top level |
 | `omada_mdns_profile` | CRUD | live, see §5.3 | separate collection (`/setting/profiles/mdns`) from the reflector rules; controller caps custom profiles per site (5 on dev hardware), reported as `mdnsCustomMaxProfileNum` |
 | `omada_port_profile` | CRUD | live · subset | STP block deep-merged; on v5, create fills in five fields v5.15 will not leave null |
 | `omada_wireless_network` | CRUD | live · subset | `psk` write-only; `vlan_enable` needs `lan_network_id` — see §5.3; `security = 4` + `ppsk_profile_id` (PPSK without RADIUS) **provisional**: `ppskSetting.ppskProfileId` is the Open API spec's name, unconfirmed on the web API |
-| `omada_static_route` | CRUD | live | update is `PUT` (`PATCH` → `-1600`) |
+| `omada_static_route` | CRUD | live · Open API: live | update is `PUT` (`PATCH` → `-1600`); dual-surface (§2.7c), `/routing/static-routings` there |
 | `omada_portal` | CRUD | live · subset | write-only `password`; bare-array list; PATCH RMW |
 | `omada_vpn` | CRUD | **read live, writes inferred** | see §5.2 |
 | `omada_mac_filter` | R/U (singleton) | live | master toggle only; entries live elsewhere |
@@ -412,7 +476,7 @@ preserved via read-modify-write.
 | `omada_time_range` | CRUD | live | schedule profile; create returns `profileId`; list has no `totalRows` |
 | `omada_radius_profile` | CRUD | live | bare-array list; `radiusPwd` write-only, carried across updates |
 | `omada_ppsk_profile` | CRUD | **list read live, rest from the Open API spec** | **Open API only** (reads need credentials too); create `POST v2 /ppsk-profile`, modify is `POST` (not `PATCH`) and replaces the whole profile, so keys not re-supplied are carried by entry name; detail returns keys in plaintext, so `key` is write-only |
-| `omada_dhcp_reservation` | CRUD | live | item path keyed on **MAC**; unknown key still answers 0 |
+| `omada_dhcp_reservation` | CRUD | live · Open API: live | item path keyed on **MAC**; unknown key still answers 0; dual-surface (§2.7c), Open API updates with `PATCH`, `name` is the client's, set there via `PATCH /clients/{mac}/name` (§2.7c) |
 | `omada_disable_nat` | CRUD | live (delete inferred) | plural list / singular item paths; update is `PUT`; one rule per WAN port |
 | `omada_notification_settings` | R/U (singleton) | live | outside `/setting/`; `PATCH` full doc; sparse keyed maps |
 | `omada_audit_notification` | R/U (singleton) | live | as above; entries carry only `webhook` |

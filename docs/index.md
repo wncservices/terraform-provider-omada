@@ -44,6 +44,11 @@ provider "omada" {
 
 This is **not** the admin password: the controller refuses a web session on the Open API with error `-44116`, so the two credential sets are genuinely separate.
 - `password` (String, Sensitive) Controller admin password. May also be set via `OMADA_PASSWORD`.
+- `prefer_openapi` (Boolean) Send the resources that have an Open API mapping to the controller's Open API instead of its web API. Requires `openapi_client_id` and `openapi_client_secret`. Defaults to `false`. May also be set via `OMADA_PREFER_OPENAPI`.
+
+Resources with an Open API mapping so far: `omada_lan_dns`, `omada_static_route`, `omada_mdns_reflector` and `omada_dhcp_reservation`. Everything else keeps using the web API either way, so `username` and `password` are still required.
+
+~> **Experimental.** Each mapping follows TP-Link's published Open API specification and has been confirmed against a 6.3 controller; other versions are untested. Switching surfaces does not change resource IDs or state.
 - `site` (String) Default site name used by site-scoped resources when they don't set one explicitly. Defaults to the controller's **primary** site (real sites are often named e.g. `Home`, not `Default`). Controller 6.4 and later no longer report a primary site, so there the default only works when the controller has a single site. May also be set via `OMADA_SITE`.
 - `skip_tls_verify` (Boolean) Skip TLS verification of the controller's (typically self-signed) certificate. Defaults to `true`. May also be set via `OMADA_SKIP_TLS_VERIFY`.
 - `totp_secret` (String, Sensitive) Authenticator-app (TOTP) secret for `username`, used only when the controller enforces two-factor authentication. Accepts the bare base32 secret or the whole `otpauth://` URL behind the enrolment QR code. May also be set via `OMADA_TOTP_SECRET`.

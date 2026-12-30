@@ -60,6 +60,10 @@ type mockConfig struct {
 	// create refuses the fields v6 would default.
 	v5 bool
 
+	// openAPIStrict blocks the web-API routes of resources that have an Open
+	// API mapping (openapi_mock_test.go).
+	openAPIStrict bool
+
 	// v64 makes the mock answer as a 6.4 controller: `/sites` is gone and the
 	// site list lives at `/user/sites`.
 	v64 bool
@@ -2318,6 +2322,11 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 			mac, _ := in["mac"].(string)
 			in["id"] = fmt.Sprintf("res-%d", resNext)
 			resNext++
+			// `name` is the client's display name; an unnamed client shows
+			// its MAC, as on a live controller.
+			if n, _ := in["name"].(string); n == "" {
+				in["name"] = mac
+			}
 			in["netName"] = "SERVICE"
 			// Forced on by the controller no matter what was sent.
 			in["exportToIpMacBinding"] = true
@@ -2357,6 +2366,9 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 			in["id"] = cur["id"]
 			in["netName"] = "SERVICE"
 			in["exportToIpMacBinding"] = true
+			if n, _ := in["name"].(string); n == "" {
+				in["name"] = cur["name"] // client-owned: kept when not sent
+			}
 			delete(reservations, key)
 			mac, _ := in["mac"].(string)
 			reservations[mac] = in
@@ -2364,6 +2376,30 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 		default: // PATCH
 			writeEnvelope(w, -1600, "Unsupported request path.", nil)
 		}
+	})
+
+	// Open API client rename. A reservation's `name` is its client's display
+	// name, which the Open API sets here rather than in the reservation body.
+	mux.HandleFunc("/openapi/v1/abc123/sites/site-1/clients/{mac}/name", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "AccessToken=oa-token" {
+			writeEnvelope(w, -44116, "Open API Authorized failed", nil)
+			return
+		}
+		if r.Method != http.MethodPatch {
+			writeEnvelope(w, -1600, "Unsupported request path.", nil)
+			return
+		}
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		mu.Lock()
+		defer mu.Unlock()
+		cur, ok := reservations[r.PathValue("mac")]
+		if !ok {
+			writeEnvelope(w, -41011, "This client does not exist.", nil)
+			return
+		}
+		cur["name"] = in["name"]
+		writeEnvelope(w, 0, "", nil)
 	})
 
 	// RADIUS profiles. Like /setting/portals this is a BARE ARRAY, not a
@@ -3189,7 +3225,15 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 		_ = json.NewEncoder(w).Encode(ppskProfiles)
 	})
 
-	srv := httptest.NewServer(mux)
+	// The Open API facade hands translated requests straight to mux, so it
+	// still reaches the web routes that withOpenAPIStrict hides from clients.
+	registerOpenAPIFacade(mux, mux)
+	var handler http.Handler = mux
+	if cfg.openAPIStrict {
+		handler = blockWebRoutes(mux)
+	}
+
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	return srv
 }

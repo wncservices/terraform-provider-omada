@@ -19,13 +19,24 @@ import (
 // silently doing nothing. And MACs are normalised, so config written with
 // colons must not diff against the controller's dash-separated form.
 func TestAccDHCPReservationResource(t *testing.T) {
-	srv := newMockController(t)
+	testAccDHCPReservationResource(t, testProviderConfig)
+}
+
+// TestAccDHCPReservationResourceOpenAPI runs the same steps with prefer_openapi, against a mock whose
+// web-API route for the resource is blocked, so every call must have gone
+// through the Open API.
+func TestAccDHCPReservationResourceOpenAPI(t *testing.T) {
+	testAccDHCPReservationResource(t, testProviderConfigPreferOpenAPI, withOpenAPIStrict())
+}
+
+func testAccDHCPReservationResource(t *testing.T, providerConfig func(string) string, opts ...mockOption) {
+	srv := newMockController(t, opts...)
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testProviderConfig(srv.URL) + `
+				Config: providerConfig(srv.URL) + `
 resource "omada_dhcp_reservation" "nas" {
   network_id = "net-1"
   mac        = "00:11:32:be:7f:73"
@@ -60,7 +71,7 @@ resource "omada_dhcp_reservation" "nas" {
 				// Forget the reservation without deleting it, so the next step
 				// imports it the way a practitioner adopting an existing
 				// reservation would.
-				Config: testProviderConfig(srv.URL) + `
+				Config: providerConfig(srv.URL) + `
 removed {
   from = omada_dhcp_reservation.nas
   lifecycle {
@@ -71,7 +82,7 @@ removed {
 			{
 				// Import for real this time, so `mac` in state holds the
 				// controller's spelling while the config keeps its own.
-				Config: testProviderConfig(srv.URL) + `
+				Config: providerConfig(srv.URL) + `
 resource "omada_dhcp_reservation" "nas" {
   network_id = "net-1"
   mac        = "00:11:32:be:7f:73"
@@ -95,7 +106,7 @@ resource "omada_dhcp_reservation" "nas" {
 				// either. Semantic equality alone does not cover this, because
 				// the framework applies it only to values a provider writes
 				// during read or apply, never to config compared with state.
-				Config: testProviderConfig(srv.URL) + `
+				Config: providerConfig(srv.URL) + `
 resource "omada_dhcp_reservation" "nas" {
   network_id = "net-1"
   mac        = "00:11:32:be:7f:73"
@@ -106,7 +117,7 @@ resource "omada_dhcp_reservation" "nas" {
 				ExpectNonEmptyPlan: false,
 			},
 			{
-				Config: testProviderConfig(srv.URL) + `
+				Config: providerConfig(srv.URL) + `
 resource "omada_dhcp_reservation" "nas" {
   network_id = "net-1"
   mac        = "00:11:32:be:7f:73"
