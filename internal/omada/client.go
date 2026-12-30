@@ -194,11 +194,11 @@ func NewClientWithConfig(ctx context.Context, cfg Config) (*Client, error) {
 
 func tlsConfigFor(cfg Config) (*tls.Config, error) {
 	out := &tls.Config{InsecureSkipVerify: cfg.SkipTLSVerify, ServerName: cfg.TLSServerName} //nolint:gosec // self-signed controller certs are the norm; gated by skip_tls_verify
+	if cfg.SkipTLSVerify && (cfg.CACertificate != "" || cfg.TLSServerName != "") {
+		return nil, fmt.Errorf("a CA certificate or TLS server name was given together with skip_tls_verify, which would ignore it")
+	}
 	if cfg.CACertificate == "" {
 		return out, nil
-	}
-	if cfg.SkipTLSVerify {
-		return nil, fmt.Errorf("a CA certificate was given together with skip_tls_verify, which would ignore it")
 	}
 	out.RootCAs = x509.NewCertPool()
 	if !out.RootCAs.AppendCertsFromPEM([]byte(cfg.CACertificate)) {

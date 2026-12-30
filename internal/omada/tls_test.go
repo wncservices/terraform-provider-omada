@@ -33,6 +33,7 @@ func TestTLSVerification(t *testing.T) {
 		"untrusted":            {cfg: Config{}, wantErr: "certificate"},
 		"not PEM":              {cfg: Config{CACertificate: "nonsense"}, wantErr: "no PEM certificate"},
 		"contradiction":        {cfg: Config{CACertificate: ca, SkipTLSVerify: true}, wantErr: "skip_tls_verify"},
+		"name without verify":  {cfg: Config{TLSServerName: "example.com", SkipTLSVerify: true}, wantErr: "skip_tls_verify"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.cfg.URL, tc.cfg.Username, tc.cfg.Password = srv.URL, "user", "example-password"

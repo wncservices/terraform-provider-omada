@@ -107,7 +107,7 @@ func (p *OmadaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp
 				Optional:            true,
 			},
 			"tls_server_name": schema.StringAttribute{
-				MarkdownDescription: "Name to check the controller's certificate against when it does not carry the host in `url`, for example a certificate without the controller's IP address. May also be set via `OMADA_TLS_SERVER_NAME`.",
+				MarkdownDescription: "Name to check the controller's certificate against when it does not carry the host in `url`, for example a certificate without the controller's IP address. Setting it turns verification on, against `ca_certificate` or else the system trust store, so `skip_tls_verify = true` cannot be combined with it. May also be set via `OMADA_TLS_SERVER_NAME`.",
 				Optional:            true,
 			},
 			"site": schema.StringAttribute{
@@ -147,11 +147,24 @@ func (p *OmadaProvider) Configure(ctx context.Context, req provider.ConfigureReq
 		return
 	}
 
+	// An unknown value must not read as "not set": that would connect, and send
+	// the password, without the verification that was asked for.
+	for name, v := range map[string]types.String{"ca_certificate": config.CACertificate, "tls_server_name": config.TLSServerName} {
+		if v.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(pathRoot(name), "Unknown "+name,
+				"The provider cannot verify the controller's certificate before this value is known. "+
+					"Use a value that is known during plan.")
+		}
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	caCertificate := firstNonEmpty(config.CACertificate, os.Getenv("OMADA_CA_CERTIFICATE"))
+	tlsServerName := firstNonEmpty(config.TLSServerName, os.Getenv("OMADA_TLS_SERVER_NAME"))
 
 	// Defaults to true — controllers ship self-signed certs. Giving a CA
-	// certificate is asking for verification.
-	skipTLS := caCertificate == ""
+	// certificate or a name to expect is asking for verification.
+	skipTLS := caCertificate == "" && tlsServerName == ""
 	if !config.SkipTLSVerify.IsNull() {
 		skipTLS = config.SkipTLSVerify.ValueBool()
 	} else if v := os.Getenv("OMADA_SKIP_TLS_VERIFY"); v == "false" || v == "0" {
@@ -193,7 +206,7 @@ func (p *OmadaProvider) Configure(ctx context.Context, req provider.ConfigureReq
 		OpenAPIClientSecret: openAPISecret,
 		SkipTLSVerify:       skipTLS,
 		CACertificate:       caCertificate,
-		TLSServerName:       firstNonEmpty(config.TLSServerName, os.Getenv("OMADA_TLS_SERVER_NAME")),
+		TLSServerName:       tlsServerName,
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to connect to the Omada controller", err.Error())
