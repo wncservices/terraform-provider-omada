@@ -89,12 +89,18 @@ type DHCPOption struct {
 // DHCPSettings is the nested DHCP server config. Note: distinct from dhcpGuard,
 // which is rogue-DHCP protection.
 type DHCPSettings struct {
-	Enable      bool         `json:"enable"`
-	IPAddrStart string       `json:"ipaddrStart"`
-	IPAddrEnd   string       `json:"ipaddrEnd"`
-	LeaseTime   int          `json:"leasetime"`
-	DNSMode     string       `json:"dhcpns"`
-	Options     []DHCPOption `json:"options"`
+	Enable      bool   `json:"enable"`
+	IPAddrStart string `json:"ipaddrStart"`
+	IPAddrEnd   string `json:"ipaddrEnd"`
+	LeaseTime   int    `json:"leasetime"`
+	DNSMode     string `json:"dhcpns"`
+	// PrimaryDNS and SecondaryDNS apply when DNSMode is "manual".
+	PrimaryDNS   string `json:"priDns"`
+	SecondaryDNS string `json:"sndDns"`
+	// Gateway replaces the default gateway handed to clients. Absent means the
+	// network's own gateway address.
+	Gateway string       `json:"gateway"`
+	Options []DHCPOption `json:"options"`
 }
 
 // Network is a LAN network (VLAN interface) on a site. Field mappings verified
@@ -431,6 +437,9 @@ func (c *Client) UpdateNetwork(ctx context.Context, siteID, id string, fields ma
 	if err != nil {
 		return nil, err
 	}
+	if err := syncDHCPPool(cur, fields); err != nil {
+		return nil, fmt.Errorf("updating network %q: %w", id, err)
+	}
 	for k, v := range fields {
 		// Nested objects are merged, never replaced. The controller owns keys
 		// inside them that this provider does not model — `ipRangePool` under
@@ -457,6 +466,11 @@ func (c *Client) UpdateNetwork(ctx context.Context, siteID, id string, fields ma
 		}
 		cur[k] = v
 	}
+	// The controller refuses an empty gateway ("Invalid DHCP Gateway IP");
+	// leaving the key out is how the network's own address is restored.
+	if dhcp, ok := cur["dhcpSettings"].(map[string]any); ok && dhcp["gateway"] == "" {
+		delete(dhcp, "gateway")
+	}
 	// The IPv6 block is asymmetric: the web API's GET returns it as `{enable}`
 	// only, but its PATCH rejects the object unless `proto` is present
 	// (`-1001 Parameter [proto] should not be null`). A read-modify-write cannot
@@ -474,6 +488,37 @@ func (c *Client) UpdateNetwork(ctx context.Context, siteID, id string, fields ma
 		return nil, fmt.Errorf("updating network %q: %w", id, err)
 	}
 	return c.GetNetwork(ctx, siteID, id)
+}
+
+// syncDHCPPool keeps dhcpSettings.ipRangePool in step with a changed range. The
+// controller stores the pool separately from ipaddrStart/ipaddrEnd and does not
+// rebuild it, so carrying the old one back would leave the old addresses in
+// force. Seen on a 6.4.0.53 software controller.
+func syncDHCPPool(cur, fields map[string]any) error {
+	incoming, _ := fields["dhcpSettings"].(map[string]any)
+	base, _ := cur["dhcpSettings"].(map[string]any)
+	if incoming == nil || base == nil {
+		return nil
+	}
+	pool, _ := base["ipRangePool"].([]any)
+	if len(pool) == 0 {
+		return nil
+	}
+	next := map[string]any{"ipaddrStart": base["ipaddrStart"], "ipaddrEnd": base["ipaddrEnd"]}
+	changed := false
+	for key := range next {
+		if v, ok := incoming[key]; ok && v != base[key] {
+			next[key], changed = v, true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if len(pool) > 1 {
+		return fmt.Errorf("the DHCP pool has %d ranges; change it in the controller, as dhcp_start and dhcp_end describe only one", len(pool))
+	}
+	base["ipRangePool"] = []any{next}
+	return nil
 }
 
 // DeleteNetwork removes a network.

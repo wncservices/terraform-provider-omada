@@ -183,6 +183,12 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 	profNext := 1
 	const netBase = "/abc123/api/v2/sites/site-1/setting/lan/networks"
 
+	mux.HandleFunc("/debug/lanNetworks", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = json.NewEncoder(w).Encode(networks)
+	})
+
 	// Collection: GET (list) + POST (create).
 	mux.HandleFunc(netBase, func(w http.ResponseWriter, r *http.Request) {
 		if !requireToken(w, r) {
@@ -928,6 +934,17 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 			}
 			// Controller 6.3.0.111 (issue #90): a create that omits any of
 			// these fails with a bare -1001 or "<field> should not be null".
+			// Controller 6.4.0.53: a WPA-Enterprise SSID carries wpaSetting instead
+			// of pskSetting, and a create without gikRekeyEnable is refused.
+			if in["security"] == float64(2) {
+				wpa, _ := in["wpaSetting"].(map[string]any)
+				if wpa == nil || wpa["radiusProfileId"] == nil || wpa["gikRekeyEnable"] == nil {
+					writeEnvelope(w, -1, "General error.", nil)
+					return
+				}
+				wpa["mode"] = float64(0)
+				delete(in, "pskSetting")
+			}
 			ps, _ := in["pskSetting"].(map[string]any)
 			for _, key := range []string{"wlanScheduleEnable", "macFilterEnable", "pmfMode"} {
 				if in[key] == nil {
@@ -936,7 +953,7 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 				}
 			}
 			for _, key := range []string{"versionPsk", "encryptionPsk", "gikRekeyPskEnable"} {
-				if ps == nil || ps[key] == nil {
+				if in["security"] != float64(2) && (ps == nil || ps[key] == nil) {
 					writeEnvelope(w, -1001, "Invalid request parameters.", nil)
 					return
 				}
@@ -985,6 +1002,28 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 			if msg := ppskSSIDError(in); msg != "" {
 				writeEnvelope(w, -33235, msg, nil)
 				return
+			}
+			// Controller 6.4.0.53: a WPA-Personal SSID needs the whole pskSetting,
+			// and PPSK is assumed to need all of it but the key,
+			// which one coming from WPA-Enterprise no longer holds.
+			if in["security"] == float64(3) || in["security"] == float64(4) {
+				ps, _ := in["pskSetting"].(map[string]any)
+				keys := []string{"versionPsk", "encryptionPsk", "gikRekeyPskEnable"}
+				if in["security"] == float64(3) {
+					keys = append(keys, "securityKey")
+				}
+				for _, key := range keys {
+					if ps == nil || ps[key] == nil {
+						writeEnvelope(w, -1001, "Invalid request parameters.", nil)
+						return
+					}
+				}
+			}
+			// Like the controller, drop the settings of the mode an SSID left.
+			if in["security"] == float64(2) {
+				delete(in, "pskSetting")
+			} else {
+				delete(in, "wpaSetting")
 			}
 			in["id"] = id
 			ssids[id] = in
@@ -1600,6 +1639,23 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 			"unmodelledKey": "keep-me",
 		},
 	}
+	// 802.1X port selection, as a 6.4 controller behaves: an update of the dot1x
+	// document replaces it, so a switch left out of `switches` is cleared, and
+	// only the candidates list reports it.
+	dot1xPorts := map[string]map[int]int{"00-00-5E-00-53-01": {}, "00-00-5E-00-53-02": {}}
+	mux.HandleFunc("/abc123/api/v2/sites/site-1/setting/dot1x/candidates", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		out := []any{}
+		for mac, sel := range dot1xPorts {
+			ports := []any{}
+			for p := 1; p <= 8; p++ {
+				ports = append(ports, map[string]any{"port": p, "authType": sel[p]})
+			}
+			out = append(out, map[string]any{"mac": mac, "type": "switch", "ports": ports})
+		}
+		writeEnvelope(w, 0, "", out)
+	})
 	// The gateway device document. PATCH is a genuine partial update on the real
 	// controller, so the mock applies only the keys it receives — a provider
 	// that sent a whole read-back document would clobber unrelated settings
@@ -2155,6 +2211,27 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 						writeEnvelope(w, -1001, "controller-owned key "+k+" must not be sent", nil)
 						return
 					}
+				}
+				// Off before and after: the controller answers success and keeps
+				// the old selection.
+				if suffix == "dot1x" && doc["enable"] != true && in["enable"] != true {
+					delete(in, "switches")
+				} else if suffix == "dot1x" {
+					for mac := range dot1xPorts {
+						dot1xPorts[mac] = map[int]int{}
+					}
+					list, _ := in["switches"].([]any)
+					for _, e := range list {
+						sw, _ := e.(map[string]any)
+						mac, _ := sw["mac"].(string)
+						for key, authType := range map[string]int{"dot1xPorts": 1, "singleMabAuthPorts": 2, "mabPorts": 3} {
+							ports, _ := sw[key].([]any)
+							for _, n := range ports {
+								dot1xPorts[mac][int(n.(float64))] = authType
+							}
+						}
+					}
+					delete(in, "switches")
 				}
 				for k, v := range in {
 					doc[k] = v

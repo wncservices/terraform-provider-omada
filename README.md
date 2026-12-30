@@ -64,8 +64,20 @@ without disturbing anyone else's.
 
 Controllers usually serve a self-signed certificate, so `skip_tls_verify`
 defaults to **`true`**. That is a pragmatic default rather than a good one — it
-means the connection is encrypted but not authenticated. If you can install the
-controller's certificate on the machine running Terraform, set it to `false`.
+means the connection is encrypted but not authenticated. To verify it, give the
+certificate (or the CA that signed it) as `ca_certificate`, or install it on the
+machine running Terraform and set `skip_tls_verify = false`.
+
+The controller's own certificate usually does not name its IP address. Set
+`tls_server_name` to a name it does carry:
+
+```hcl
+provider "omada" {
+  url             = "https://192.0.2.10:8043"
+  ca_certificate  = file("controller.pem")
+  tls_server_name = "Omada"
+}
+```
 
 ### Open API credentials (needed by a few resources)
 
