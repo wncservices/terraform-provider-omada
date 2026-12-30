@@ -431,6 +431,9 @@ func (c *Client) UpdateNetwork(ctx context.Context, siteID, id string, fields ma
 	if err != nil {
 		return nil, err
 	}
+	if err := syncDHCPPool(cur, fields); err != nil {
+		return nil, fmt.Errorf("updating network %q: %w", id, err)
+	}
 	for k, v := range fields {
 		// Nested objects are merged, never replaced. The controller owns keys
 		// inside them that this provider does not model — `ipRangePool` under
@@ -474,6 +477,37 @@ func (c *Client) UpdateNetwork(ctx context.Context, siteID, id string, fields ma
 		return nil, fmt.Errorf("updating network %q: %w", id, err)
 	}
 	return c.GetNetwork(ctx, siteID, id)
+}
+
+// syncDHCPPool keeps dhcpSettings.ipRangePool in step with a changed range. The
+// controller stores the pool separately from ipaddrStart/ipaddrEnd and does not
+// rebuild it, so carrying the old one back would leave the old addresses in
+// force. Seen on a 6.4.0.53 software controller.
+func syncDHCPPool(cur, fields map[string]any) error {
+	incoming, _ := fields["dhcpSettings"].(map[string]any)
+	base, _ := cur["dhcpSettings"].(map[string]any)
+	if incoming == nil || base == nil {
+		return nil
+	}
+	pool, _ := base["ipRangePool"].([]any)
+	if len(pool) == 0 {
+		return nil
+	}
+	next := map[string]any{"ipaddrStart": base["ipaddrStart"], "ipaddrEnd": base["ipaddrEnd"]}
+	changed := false
+	for key := range next {
+		if v, ok := incoming[key]; ok && v != base[key] {
+			next[key], changed = v, true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if len(pool) > 1 {
+		return fmt.Errorf("the DHCP pool has %d ranges; change it in the controller, as dhcp_start and dhcp_end describe only one", len(pool))
+	}
+	base["ipRangePool"] = []any{next}
+	return nil
 }
 
 // DeleteNetwork removes a network.
