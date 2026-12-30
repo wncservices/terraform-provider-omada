@@ -191,7 +191,10 @@ func (r *networkResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 	}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages a LAN network (VLAN) on the Omada controller, including its DHCP server, DHCP options and per-VLAN switching/security toggles.\n\n" +
-			"Unset attributes keep their current controller value, and derived fields (address-pool ranges, counters) are preserved on update.",
+			"Unset attributes keep their current controller value, and derived fields (address-pool ranges, counters) are preserved on update.\n\n" +
+			"~> **Creating an `interface` network needs Open API credentials** (`openapi_client_id` / " +
+			"`openapi_client_secret`), `gateway_subnet` and `interface_ids`. A `vlan` network, and import, " +
+			"read, update and delete of either kind, do not.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Controller-assigned network ID.",
@@ -221,7 +224,7 @@ func (r *networkResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Optional:            true, Computed: true,
 			},
 			"interface_ids": schema.ListAttribute{
-				MarkdownDescription: "Gateway LAN interface IDs this network attaches to.",
+				MarkdownDescription: "Gateway LAN interface IDs this network attaches to. Required to create an `interface` network; read them from an existing network, e.g. from its state after `terraform import`.",
 				ElementType:         types.StringType,
 				Optional:            true, Computed: true,
 				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
@@ -495,13 +498,10 @@ func (r *networkResource) apply(ctx context.Context, n *omada.Network, m *networ
 	return diags
 }
 
-// Create attempts to create a network via the /api/v2 endpoint.
+// Create creates a network.
 //
-// KNOWN LIMITATION: on v6.2 controllers, creating a *new* "interface" (routed)
-// network is not supported here — the controller's UI creates networks through
-// the official Omada OpenAPI, which needs a separate client-credentials token
-// flow. Import, read, update and delete of existing networks all work. See the
-// provider README.
+// An "interface" (routed) network is created through the Open API and needs its
+// credentials; a "vlan" one goes through the web API. See omada.CreateNetwork.
 func (r *networkResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan networkResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)

@@ -42,3 +42,14 @@ resource "omada_static_route" "lab" {
 
 - `id` (String) The ID of this resource.
 - `site_id` (String)
+
+## Import
+
+Import is supported using the following syntax:
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+
+```shell
+# By ID, or "<site>/<id>".
+terraform import omada_static_route.lab 'Home/692c13f575ee724076c80d3a'
+```

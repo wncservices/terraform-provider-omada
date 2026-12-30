@@ -43,7 +43,7 @@ resource "omada_disable_nat" "routed_guest" {
 
 ### Required
 
-- `interface` (String) WAN interface id, in the controller's `1_<hex>` form (for example `1_c967cf39292e474291e409b4dfe7f0cd`). Read it from an existing rule, or from the controller UI's network request when adding one.
+- `interface` (String) WAN interface id, in the controller's `1_<hex>` form (for example `1_c967cf39292e474291e409b4dfe7f0cd`). This is `port_uuid` in the `omada_wan` data source.
 - `name` (String) Rule name.
 - `network_ids` (List of String) IDs of the LAN networks this rule applies to (see the `omada_networks` data source).
 

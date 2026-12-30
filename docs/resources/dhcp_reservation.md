@@ -18,9 +18,7 @@ The **MAC address is this object's key** on the controller, not its id — so ch
 ```terraform
 # Pin a client to a fixed address.
 #
-# Write the MAC in the controller's canonical form (upper-case, dash-separated)
-# for a clean plan. Other spellings are accepted and are never treated as a
-# different device, but they show up as a one-time cosmetic update.
+# The MAC may be written with any separator and in either case.
 resource "omada_dhcp_reservation" "homeassistant" {
   network_id = "692c13f575ee724076c80d2e"
   mac        = "DC-A6-32-81-56-08"
@@ -41,7 +39,7 @@ resource "omada_dhcp_reservation" "homeassistant" {
 ### Optional
 
 - `enable` (Boolean) Whether the reservation is active.
-- `name` (String) Display name for the reservation.
+- `name` (String) Display name. The controller stores it as the client's name, so changing it renames the client.
 - `site` (String) Site name. Defaults to the primary site. Changing forces replacement.
 
 ### Read-Only

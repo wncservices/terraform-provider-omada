@@ -1,10 +1,13 @@
+# A routed VLAN. Creating one needs the provider's Open API credentials.
 resource "omada_network" "iot" {
   name           = "IoT"
   vlan_id        = 30
   gateway_subnet = "10.10.30.1/24"
-  dhcp_enabled   = true
-  dhcp_start     = "10.10.30.100"
-  dhcp_end       = "10.10.30.250"
+  # Read these from an existing network, e.g. its state after import.
+  interface_ids = ["2_e5f6a7b8c9d04e1fa2b3c4d5e6f70819"]
+  dhcp_enabled  = true
+  dhcp_start    = "10.10.30.100"
+  dhcp_end      = "10.10.30.250"
   # site is optional — defaults to the controller's primary site.
 }
 

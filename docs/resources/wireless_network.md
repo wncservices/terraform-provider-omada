@@ -100,3 +100,15 @@ resource "omada_wireless_network" "corp" {
 
 - `id` (String) The ID of this resource.
 - `site_id` (String)
+
+## Import
+
+Import is supported using the following syntax:
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+
+```shell
+# By "<wlan_group_id>/<ssid_id>", or "<site>/<wlan_group_id>/<ssid_id>".
+# `psk` is write-only and is not imported.
+terraform import omada_wireless_network.iot 'Home/692c13f575ee724076c80d3a/692c13f575ee724076c80d3b'
+```

@@ -1,6 +1,6 @@
 # Plan: moving the provider to the Omada Open API
 
-Status: **Stage 2 pilot in progress, local controller only.** Account-level
+Status: **Stage 2 pilot shipped in v0.16.0, local controller only.** Account-level
 (cloud) access is out of scope. `prefer_openapi` (default off) sends
 `omada_lan_dns`, `omada_static_route`, `omada_mdns_reflector` and
 `omada_dhcp_reservation` to the Open API. All four were confirmed live on
@@ -127,6 +127,7 @@ and it does not need them.
 | `omada_alg` | `nat/alg` | ✅ |
 | `omada_session_limit` | `session-limit` (+ `rules`) | ✅ |
 | `omada_mac_auth` / `omada_dot1x` | `mac-auth`, `dot1x` (+ `dot1x/eap`) | ✅ |
+| `omada_dot1x_ports` | not mapped yet | ⚠️ added after this survey |
 | `omada_gateway_bandwidth_control` | `bandwidth-control` | ✅ |
 | `omada_qos_bandwidth_control` | `qos/gateway/bwcs` | ✅ |
 | `omada_service_type` | `profiles/service-type` | ✅ |

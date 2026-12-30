@@ -25,9 +25,8 @@ SMTP, certificates and the RADIUS blocks are deliberately not managed here: they
 ## Example Usage
 
 ```terraform
-# Controller-wide settings. This resource is controller-scoped: unlike every
-# other resource in this provider it takes no `site`, and there is exactly one
-# of it per controller.
+# Controller-wide settings. This resource is controller-scoped: it takes no
+# `site`, and there is exactly one of it per controller.
 resource "omada_controller_settings" "this" {
   name      = "home"
   time_zone = "America/Los_Angeles"

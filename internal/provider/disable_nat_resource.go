@@ -61,8 +61,8 @@ func (r *disableNATResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"interface": schema.StringAttribute{
 				Required: true,
 				MarkdownDescription: "WAN interface id, in the controller's `1_<hex>` form (for example " +
-					"`1_c967cf39292e474291e409b4dfe7f0cd`). Read it from an existing rule, or from the " +
-					"controller UI's network request when adding one.",
+					"`1_c967cf39292e474291e409b4dfe7f0cd`). This is `port_uuid` in the `omada_wan` " +
+					"data source.",
 			},
 			"network_ids": schema.ListAttribute{
 				ElementType:         types.StringType,

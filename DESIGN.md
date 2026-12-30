@@ -44,8 +44,8 @@ Three consequences run through everything below:
 
 ### 1.1 The validation environment
 
-Resources are exercised against a live Omada **v6.2** controller in a dedicated
-test environment: a gateway (ER707-M2), two switches (ES205GP) and three access
+Resources are exercised mainly against a live Omada **v6.2** controller (some also
+on v5.15, v6.3 or v6.4, noted where it matters) in a dedicated test environment: a gateway (ER707-M2), two switches (ES205GP) and three access
 points (EAP610).
 
 That hardware determines what can be verified, and several gaps in §5 exist
@@ -89,6 +89,7 @@ Each resource is one file in `internal/provider/<name>_resource.go` with a match
    (`isSessionExpired` + the `retry` arg in `do`). Callers never handle this.
 6. `skip_tls_verify` (default **true**) installs a permissive TLS transport —
    controllers ship self-signed certs. This default is intentional; don't change it.
+   Setting `ca_certificate` or `tls_server_name` turns verification on.
 
 ### 2.2a Two-factor authentication at login (`internal/omada/totp.go`)
 
@@ -162,7 +163,7 @@ with only our fields would **blank the rest**. So updates do read-modify-write:
 - `RawByID(ctx, listPath, idKey, id)` fetches the current object as a
   `map[string]any` (`client.go`).
 - `mergeInto(cur, fields, deepKeys...)` overlays our fields onto it, **deep-merging**
-  the named sub-objects instead of replacing them (`portprofile.go:141`).
+  the named sub-objects instead of replacing them (`portprofile.go`).
 - The merged map is sent back.
 
 This is why, e.g., a port-profile update preserves the STP `instances` list and
@@ -225,11 +226,8 @@ relevant resource.
   *configured* values in state regardless of what the provider reads, so
   `Sensitive: true` alone still writes the secret to the state file. Only
   `WriteOnly: true` (Terraform ≥ 1.11, framework ≥ 1.14) keeps it out of state
-  and plan entirely. `omada_radius_profile.shared_secret` uses it, and an
-  acceptance test greps the whole state for the secret to prove it.
-  ⚠️ `omada_wireless_network.psk` and `omada_portal.password` are **still only
-  `Sensitive`**, so their configured values *do* land in state despite what
-  their descriptions imply — converting them is a small, worthwhile follow-up.
+  and plan entirely. Every secret attribute uses it, and acceptance tests grep
+  the whole state for the secret to prove it.
 - **`deviceAccount` is never sent.** Site-settings updates must never include the
   device-credential object. A mock test asserts it survives untouched.
 - **Null is not false.** Some controller fields come back `null`; writing `false`
@@ -242,8 +240,9 @@ relevant resource.
 
 ### 2.7 The Open API is a second, separately-authenticated surface
 
-Two capabilities live only on TP-Link's documented **Open API** under
-`/openapi/`: creating a network (§5.1) and per-device configuration (§5.5).
+Some capabilities live only on TP-Link's documented **Open API** under
+`/openapi/`: creating a routed network (§5.1), writing a switch port (§5.5), the
+IoT radio, and PPSK profiles.
 
 It does **not** accept the web session — a request carrying a valid
 `Csrf-Token` and cookie is refused `-44116`. The controller UI only reaches it
@@ -291,7 +290,7 @@ apart because they fail differently:
 - **Write-only crossover** (`omada_switch_port`): the read is on the web API, so
   a plan and a refresh work without credentials and only `apply` fails. (On
   v5.15 the write has a web-API fallback, §5.5.)
-- **Whole-document** (`omada_iot_radio`): `/setting/iot/radio` is served *only*
+- **Whole-document** (`omada_iot_radio`; `omada_ppsk_profile` likewise): `/setting/iot/radio` is served *only*
   under `/openapi/v1` — the web API answers `-1600` for the same path — so
   reading needs credentials too, and the failure appears on refresh. The
   settings scaffold carries an `OpenAPI bool` on `SettingDoc` for this, and
@@ -456,7 +455,7 @@ live** once writes are confirmed too.
 | `omada_wireless_network` | CRUD | live · subset | `psk` write-only; `vlan_enable` needs `lan_network_id` — see §5.3; `security = 2` + `radius_profile_id` (WPA-Enterprise): create and update accepted by a 6.4.0.53 software controller with no devices adopted, client sign-in untested; `security = 4` + `ppsk_profile_id` (PPSK without RADIUS) **provisional**: `ppskSetting.ppskProfileId` is the Open API spec's name, unconfirmed on the web API |
 | `omada_static_route` | CRUD | live · Open API: live | update is `PUT` (`PATCH` → `-1600`); dual-surface (§2.7c), `/routing/static-routings` there |
 | `omada_portal` | CRUD | live · subset | write-only `password`; bare-array list; PATCH RMW |
-| `omada_vpn` | CRUD | **read live, writes inferred** | see §5.2 |
+| `omada_vpn` | CRUD | **read live, writes inferred** | see §5.3 |
 | `omada_dot1x_ports` | R/U (singleton) | **software controller only** | 802.1X port selection; `switches` is write-only on `/setting/dot1x` and replaced whole, read from `/setting/dot1x/candidates`; verified on 6.4.0.53 with switch records inserted into a lab database, no hardware; stacks unsupported |
 | `omada_mac_filter` | R/U (singleton) | live | master toggle only; entries live elsewhere |
 | `omada_attack_defense` | R/U (singleton) | live · subset | flood defense / packet anomaly / IP options; update is `PUT` |
@@ -482,10 +481,20 @@ live** once writes are confirmed too.
 | `omada_notification_settings` | R/U (singleton) | live | outside `/setting/`; `PATCH` full doc; sparse keyed maps |
 | `omada_audit_notification` | R/U (singleton) | live | as above; entries carry only `webhook` |
 | `omada_site_settings` | R/U (singleton) | live · subset | ~45 fields; large object |
+| `omada_gateway` | R/U (adopt-only) | live · subset | partial `PATCH`; physical ports excluded (§5.5) |
+| `omada_switch` | R/U (adopt-only) | live (v5.15) · name only | §5.5 |
+| `omada_switch_port` | R/U (adopt-only) | live · subset | web read, Open API write; web write on v5 (§5.5) |
+| `omada_access_point` | R/U (adopt-only) | live · subset | a radio write restarts the radio (§5.5) |
+| `omada_iptv` | R/U (singleton) | live | update is `PUT`; port list is firmware-owned (§5.2) |
+| `omada_dns_proxy` | R/U (singleton) | live | update is `PUT`; built-in resolver list is firmware-owned (§5.2) |
+| `omada_gre_tunnel` | R/U (singleton) | live | update is `PUT` |
+| `omada_iot_radio` | R/U (singleton) | live | **Open API only** (§2.7); `passcode` write-only |
+| `omada_iot_server` | CRUD | live | create answers `-1` yet succeeds (§5.5a); authenticated servers not modelled |
+| `omada_iot_beacon` | CRUD | **create/delete unverified** | needs a BLE-capable AP (§5.1) |
 | `omada_sites` (data) | R | live | |
 | `omada_networks` (data) | R | live | |
 | `omada_port_profiles` (data) | R | live (v5.15) | `origin` from the profile's `flag`: 0 built-in, 1 made with a VLAN network, 2 user |
-| `omada_wan` (data) | R | live | **read-only by design** — see §5.4 |
+| `omada_wan` (data) | R | live | **read-only by design** — see §5.3 |
 | `omada_wan_ipv6` | CRUD (adopt-only) | **read live, writes inferred** | narrow exception to "Writable WAN" — see §5.3; models only `wanPortIpv6Setting`, leaves IPv4/MAC untouched |
 | `omada_port_forwards` (data) | R | mock | discovery — list rules + IDs |
 | `omada_firewall_acls` (data) | R | mock | discovery — lists all ACL types |
@@ -631,9 +640,9 @@ need only a read-only session:
 Testing is **mock-controller based**, not fixture-file based. `newMockController`
 in `provider_test.go` is a stateful `httptest` server that emulates the handshake
 and each endpoint; acceptance tests (`TF_ACC=1`) drive a real Terraform binary
-against it, so CI needs no hardware or secrets. There is **no `internal/omada/testdata/`
-fixture directory** despite what older notes imply. Live-controller validation is
-done by hand via the `dev_overrides` flow (README → Local development).
+against it, so CI needs no hardware or secrets. There is no `internal/omada/testdata/`
+fixture directory. Live-controller validation is done by hand via the
+`dev_overrides` flow (§4.1).
 
 ---
 
@@ -660,7 +669,7 @@ Every configuration endpoint found on the controller, and where it stands.
 
 | Endpoint | Status |
 |---|---|
-| `/setting/lan/networks` | ✅ `omada_network` (**create blocked**, §5.1) |
+| `/setting/lan/networks` | ✅ `omada_network` (routed create via the Open API, §5.1) |
 | `/setting/lan/dns` | ✅ `omada_lan_dns` |
 | `/setting/lan/profiles` | ✅ `omada_port_profile` (subset) |
 | `/setting/wan/networks` | ⚠️ read-only data source by design (§5.3) |
@@ -685,7 +694,7 @@ Every configuration endpoint found on the controller, and where it stands.
 | `/setting/ips/grid/blacklist`, `/setting/ips/signature` | ⚠️ read-only and empty (§5.4) |
 | `/setting/portals` | ✅ `omada_portal` (landing page: §5.3) |
 | `/setting/accessControl` | ✅ `omada_portal_access_control` (switches; policy lists not modelled) |
-| `/setting/dot1x` | ✅ `omada_dot1x` |
+| `/setting/dot1x`, `/setting/dot1x/candidates` | ✅ `omada_dot1x`, `omada_dot1x_ports` |
 | `/setting/radiusProfiles` | ✅ `omada_radius_profile` |
 | `/setting/macAuth` | ✅ `omada_mac_auth` |
 | `/setting/profiles/groups` | ✅ `omada_ip_group`, `omada_port_group` |
@@ -707,10 +716,12 @@ Every configuration endpoint found on the controller, and where it stands.
 | `/setting/dns-proxy` | ✅ `omada_dns_proxy` |
 | `/logs/notification` | ✅ `omada_notification_settings` |
 | `/site/audit-notification` | ✅ `omada_audit_notification` |
-| `/rfPlanning` | ⚠️ an action, not config (§5.4) |
+| `/rfPlanning` | ⚠️ an action, not config (§5.1) |
 | `/setting/vpns/greTunnel` | ✅ `omada_gre_tunnel` |
 | `/setting/iot/radio` | ✅ `omada_iot_radio` — **Open API only** |
 | `/ppsk-profile(s)` | ✅ `omada_ppsk_profile` — **Open API only** |
+| `/controller/setting` | ✅ `omada_controller_settings` (subset) |
+| `/upgrade/autoCheck` | ✅ `omada_firmware_upgrade_schedule` |
 | `/setting/iot/devices/config` | ⚠️ `omada_iot_beacon` — create/delete unverified (§5.1) |
 | `/setting/iot/servers` | ✅ `omada_iot_server` |
 | per-device configuration | ⚠️ `omada_switch_port`, `omada_switch`, `omada_gateway`, `omada_access_point` (§5.5) |
@@ -846,14 +857,14 @@ These cannot be finished by writing code alone.
    delete paths are at least exercised somewhere. Needs an EAP650/670-class AP
    to confirm.
 
-2. **One-to-one NAT** — the field set is complete
+3. **One-to-one NAT** — the field set is complete
    (`name`, `status`, `externalIp`, `internalIp`, `dmz`, `interfaceIds`), but
    `-34282` says it requires a **WAN on a static-IP connection**, which the
    validation environment does not have. No write path can be exercised, and shipping
    an untestable NAT write path is how you take someone's internet down.
-3. *(resolved — see §5.8. `/setting/wan-ports` still rejects every query
+4. *(resolved — see §5.8. `/setting/wan-ports` still rejects every query
    parameter tried, but it turned out not to be needed.)*
-4. **WLAN optimization** (`/rfPlanning`) — an *action*, not configuration:
+5. **WLAN optimization** (`/rfPlanning`) — an *action*, not configuration:
    `PUT /rfPlanning/config` validates the document and persists nothing, and
    `/rfPlanning/result` reports a job status. Poor fit for Terraform unless the
    schedule turns out to persist; needs a UI capture of **Save** to tell.
@@ -871,7 +882,7 @@ controller returned.
 | `omada_reboot_schedule`, `omada_poe_schedule` | `/setting/service/rebootSchedules`, `/poeSchedules` | paginated, empty; pair naturally with `omada_time_range` |
 | `omada_url_filter` | `/setting/firewall/urlfilterings` | **needs its query parameter** — answers `-1001` to every one tried |
 | `omada_apn_profile` | `/setting/profiles/apns` | cellular APNs; only relevant with an LTE/5G WAN |
-| `omada_ip_mac_binding` | `/setting/firewall/imbs` | paginated, empty; exists despite §3 having long claimed otherwise |
+| `omada_ip_mac_binding` | `/setting/firewall/imbs` | paginated, empty; exists despite earlier claims otherwise |
 | `omada_mac_filter_entry` | `/setting/firewall/macfilters` | paginated, empty; the entries behind `omada_mac_filter`'s master toggle |
 
 The empty ones share a trap worth naming: with no stored row, the item shape is
@@ -944,8 +955,7 @@ Straightforward, but each needs one real row before the item shape is known:
 
 ### 5.5 Per-device configuration — switch ports, gateway and APs shipped
 
-`omada_devices` covers read-only inventory. Per-device *config* now has its
-first resource, `omada_switch_port`, and it is the provider's only
+`omada_devices` covers read-only inventory. `omada_switch_port` is the provider's only
 **cross-surface** object: the read comes from the web API and the write from
 the Open API.
 
@@ -1056,7 +1066,7 @@ Supporting reads already available:
 
 ### 5.4a Resolve-by-name after create, and when it is safe
 
-Ten client files create an object and then find it by name, because the POST
+Most client files create an object and then find it by name, because the POST
 returns no id. That reads as fragile — and an automated security scan raised it
 against `CreateACL` as a state-binding vulnerability.
 
@@ -1109,8 +1119,8 @@ captured on it at all. Needs hardware that reports `customAcl: true`.
 
 Not gaps, and not planned: statistics and telemetry, log retrieval, one-shot
 actions (reboot, upgrade, RF optimization runs, speed tests), client
-block/unblock, and controller-level (as opposed to site-level) administration
-such as users, roles and cloud access.
+block/unblock, and controller administration such as users,
+roles and cloud access.
 
 A *standing* firmware upgrade schedule is configuration, not a one-shot
 action, so it is in scope (`omada_firmware_upgrade_schedule`); triggering an
@@ -1173,7 +1183,7 @@ firewall ACLs and devices.
 - Semver via signed tags. On a `v*` tag, GoReleaser builds multi-platform archives
   and **GPG-signs** the checksums; the workflow then creates a **draft** release,
   uploads all 16 artifacts, and publishes it. The Terraform Registry ingests it on
-  publication. Current line: `v0.6.x`.
+  publication.
 - **Cut releases by pushing a tag, not from the GitHub UI.** The UI creates the
   tag *and* an empty published release; the tag push then starts the workflow,
   which used to add a second release object (drafts are not tag-bound), leaving
@@ -1206,7 +1216,7 @@ firewall ACLs and devices.
 | copy a small clean resource | `internal/omada/staticroute.go` + `internal/provider/static_route_resource.go` |
 | add a flat settings singleton (cheapest new resource) | `internal/omada/settings.go` + `internal/provider/alg_resource.go` — a spec is ~40 lines |
 | handle a secret correctly | `internal/provider/radius_profile_resource.go` (`WriteOnly`, read from `req.Config`) and `internal/omada/radiusprofile.go` (carry it across an update) |
-| model a long keyed list sparsely | `internal/provider/notification_settings_resource.go` (§2.7) |
+| model a long keyed list sparsely | `internal/provider/notification_settings_resource.go` (§2.8) |
 | deal with a natural key that is not the id | `internal/provider/dhcp_reservation_resource.go` (keyed on MAC, `RequiresReplaceIf`) |
 | see deep-merge + read-only reference data | `internal/omada/wireless.go`, `internal/provider/ips_resource.go` |
 | see import type-discovery | `internal/provider/firewall_acl_resource.go` |

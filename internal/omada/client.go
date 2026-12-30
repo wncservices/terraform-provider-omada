@@ -6,7 +6,7 @@
 //
 // It is verified against Omada v6 software/hardware (OC200/OC300) controllers.
 // TP-Link publishes no documentation for this API; endpoint and payload shapes
-// were derived from the controller UI. See the package README for references.
+// were derived from the controller UI. See DESIGN.md §2.
 package omada
 
 import (

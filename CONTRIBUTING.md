@@ -45,7 +45,7 @@ binary against an in-process mock controller
 and without secrets.
 
 To try a local build against a real controller (only needed to discover an
-endpoint or confirm a verb), see README → Local development, or
+endpoint or confirm a verb), see
 [`DESIGN.md` §4.1](DESIGN.md#41-running-against-a-real-controller).
 
 ## Code organization
