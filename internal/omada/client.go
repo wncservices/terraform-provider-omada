@@ -15,6 +15,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -127,8 +129,9 @@ type Config struct {
 	SkipTLSVerify bool
 
 	// CACertificate, when set, is the PEM the controller's certificate must
-	// chain to, in place of the system trust store. A self-signed controller
-	// certificate can be given here as its own root.
+	// chain to, in place of the system trust store. The controller's own
+	// certificate can be given here too: an exact match is accepted whatever
+	// names it carries, unless TLSServerName is set.
 	CACertificate string
 	// TLSServerName is the name the certificate is checked against when it
 	// does not carry the host in URL.
@@ -219,7 +222,88 @@ func tlsConfigFor(cfg Config) (*tls.Config, error) {
 	if !out.RootCAs.AppendCertsFromPEM([]byte(cfg.CACertificate)) {
 		return nil, fmt.Errorf("the CA certificate holds no PEM certificate")
 	}
+	// A name given explicitly is always checked, so there is nothing to relax.
+	if cfg.TLSServerName != "" {
+		return out, nil
+	}
+
+	controllerURL, err := url.Parse(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid controller url %q: %w", cfg.URL, err)
+	}
+	// crypto/tls has no hook that can accept a certificate its own verification
+	// refuses, so that is turned off and verifyPinnedOrChain does all of it.
+	out.InsecureSkipVerify = true
+	out.VerifyConnection = verifyPinnedOrChain(out.RootCAs, pemCertificates(cfg.CACertificate), controllerURL.Hostname())
 	return out, nil
+}
+
+// verifyPinnedOrChain accepts a server certificate that is byte-for-byte one of
+// pinned and within its validity dates. The certificate controllers ship with
+// (CN=localhost, no subject alternative name) can only be verified this way: no
+// host name matches it. Any other certificate gets the verification crypto/tls
+// does by default, of both chain and host name.
+func verifyPinnedOrChain(roots *x509.CertPool, pinned [][]byte, urlHost string) func(tls.ConnectionState) error {
+	return func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 {
+			return errors.New("the controller sent no TLS certificate")
+		}
+		leaf := cs.PeerCertificates[0]
+		now := time.Now()
+
+		for _, raw := range pinned {
+			if !bytes.Equal(raw, leaf.Raw) {
+				continue
+			}
+			if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+				return &tls.CertificateVerificationError{
+					UnverifiedCertificates: cs.PeerCertificates,
+					Err: x509.CertificateInvalidError{
+						Cert: leaf, Reason: x509.Expired,
+						Detail: fmt.Sprintf("current time %s is outside %s to %s", now.Format(time.RFC3339),
+							leaf.NotBefore.Format(time.RFC3339), leaf.NotAfter.Format(time.RFC3339)),
+					},
+				}
+			}
+			return nil
+		}
+
+		// ServerName is empty when the host is an IP address, and Verify skips
+		// the host check for an empty name, so fall back to the URL's host and
+		// refuse when that is empty too.
+		host := cs.ServerName
+		if host == "" {
+			host = urlHost
+		}
+		if host == "" {
+			return errors.New("no host name to check the controller's TLS certificate against")
+		}
+		intermediates := x509.NewCertPool()
+		for _, cert := range cs.PeerCertificates[1:] {
+			intermediates.AddCert(cert)
+		}
+		if _, err := leaf.Verify(x509.VerifyOptions{
+			Roots: roots, Intermediates: intermediates, DNSName: host, CurrentTime: now,
+		}); err != nil {
+			return &tls.CertificateVerificationError{UnverifiedCertificates: cs.PeerCertificates, Err: err}
+		}
+		return nil
+	}
+}
+
+// pemCertificates returns the DER bytes of every certificate in a PEM bundle.
+func pemCertificates(bundle string) [][]byte {
+	var out [][]byte
+	for rest := []byte(bundle); ; {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			return out
+		}
+		if block.Type == "CERTIFICATE" {
+			out = append(out, block.Bytes)
+		}
+	}
 }
 
 // OmadacID returns the controller's own id, the one that prefixes every

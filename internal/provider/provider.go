@@ -117,11 +117,11 @@ func (p *OmadaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp
 				Optional:            true,
 			},
 			"ca_certificate": schema.StringAttribute{
-				MarkdownDescription: "PEM certificate(s) the controller's certificate must chain to, instead of the system trust store. For a self-signed controller certificate, give that certificate. Setting it turns verification on, so `skip_tls_verify = true` cannot be combined with it. May also be set via `OMADA_CA_CERTIFICATE`.",
+				MarkdownDescription: "PEM certificate(s) the controller's certificate must chain to, instead of the system trust store. The controller's own certificate can be given too, such as the self-signed one it ships with: that exact certificate is then accepted until it expires, whatever host names it carries, as long as `tls_server_name` is not set. Setting it turns verification on, so `skip_tls_verify = true` cannot be combined with it. May also be set via `OMADA_CA_CERTIFICATE`.",
 				Optional:            true,
 			},
 			"tls_server_name": schema.StringAttribute{
-				MarkdownDescription: "Name to check the controller's certificate against when it does not carry the host in `url`, for example a certificate without the controller's IP address. Setting it turns verification on, against `ca_certificate` or else the system trust store, so `skip_tls_verify = true` cannot be combined with it. May also be set via `OMADA_TLS_SERVER_NAME`.",
+				MarkdownDescription: "Name to check the controller's certificate against when it does not carry the host in `url`, for example a certificate without the controller's IP address. The name must be one of the certificate's subject alternative names; the certificate a controller ships with has none, so for that one set only `ca_certificate`. Setting it turns verification on, against `ca_certificate` or else the system trust store, so `skip_tls_verify = true` cannot be combined with it. May also be set via `OMADA_TLS_SERVER_NAME`.",
 				Optional:            true,
 			},
 			"site": schema.StringAttribute{
