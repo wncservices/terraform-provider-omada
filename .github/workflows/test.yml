@@ -95,6 +95,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # tfplugindocs uses a Terraform found on PATH. Without one it asks
+      # HashiCorp's Checkpoint service which to download, and an outage there
+      # fails this job although docs/ is fine.
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: latest
+          terraform_wrapper: false
       - run: go generate ./...
       - name: Fail if docs/ is stale
         run: |
