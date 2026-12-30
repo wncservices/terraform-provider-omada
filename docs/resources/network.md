@@ -64,8 +64,8 @@ resource "omada_network" "cameras" {
 - `dhcp_l2_relay_enable` (Boolean) DHCP L2 relay.
 - `dhcp_lease_time` (Number) DHCP lease time (minutes).
 - `dhcp_options` (Attributes List) DHCP options handed out on this network (e.g. code 138 for a controller address). (see [below for nested schema](#nestedatt--dhcp_options))
-- `dhcp_primary_dns` (String) First DNS server when `dhcp_dns_mode = "manual"`.
-- `dhcp_secondary_dns` (String) Second DNS server when `dhcp_dns_mode = "manual"`.
+- `dhcp_primary_dns` (String) First DNS server when `dhcp_dns_mode = "manual"`. Omit to keep what the controller has; it cannot be set to an empty string.
+- `dhcp_secondary_dns` (String) Second DNS server when `dhcp_dns_mode = "manual"`. Omit to keep what the controller has; it cannot be set to an empty string.
 - `dhcp_start` (String) First address of the DHCP pool.
 - `dhcpv6_guard_enable` (Boolean) Rogue-DHCPv6 protection.
 - `fast_leave_enable` (Boolean) IGMP fast-leave.

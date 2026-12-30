@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -17,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
@@ -280,8 +282,8 @@ func (r *networkResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Optional: true, Computed: true,
 				MarkdownDescription: "Default gateway handed to DHCP clients instead of the network's own address. Set `\"\"` to go back to that address; omit to keep what the controller has.",
 			},
-			"dhcp_primary_dns":   schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "First DNS server when `dhcp_dns_mode = \"manual\"`."},
-			"dhcp_secondary_dns": schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "Second DNS server when `dhcp_dns_mode = \"manual\"`."},
+			"dhcp_primary_dns":   schema.StringAttribute{Optional: true, Computed: true, Validators: []validator.String{stringvalidator.LengthAtLeast(1)}, MarkdownDescription: "First DNS server when `dhcp_dns_mode = \"manual\"`. Omit to keep what the controller has; it cannot be set to an empty string."},
+			"dhcp_secondary_dns": schema.StringAttribute{Optional: true, Computed: true, Validators: []validator.String{stringvalidator.LengthAtLeast(1)}, MarkdownDescription: "Second DNS server when `dhcp_dns_mode = \"manual\"`. Omit to keep what the controller has; it cannot be set to an empty string."},
 			"dhcp_options": schema.ListNestedAttribute{
 				MarkdownDescription: "DHCP options handed out on this network (e.g. code 138 for a controller address).",
 				Optional:            true, Computed: true,

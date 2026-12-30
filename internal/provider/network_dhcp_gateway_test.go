@@ -5,6 +5,7 @@ package provider
 
 import (
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -59,6 +60,10 @@ resource "omada_network" "this" {
 				Config:           config(""),
 				ConfigPlanChecks: empty,
 				Check:            stored(map[string]any{"gateway": "192.0.2.254"}),
+			},
+			{ // a DNS server cannot be cleared, so say so instead of ignoring it
+				Config:      config(`  dhcp_secondary_dns = ""`),
+				ExpectError: regexp.MustCompile(`string length must be at least 1`),
 			},
 			{ // "" removes the key
 				Config:           config(`  dhcp_gateway = ""`),
