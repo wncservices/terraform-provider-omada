@@ -31,6 +31,8 @@ type OmadaProviderModel struct {
 	Password      types.String `tfsdk:"password"`
 	TOTPSecret    types.String `tfsdk:"totp_secret"`
 	SkipTLSVerify types.Bool   `tfsdk:"skip_tls_verify"`
+	CACertificate types.String `tfsdk:"ca_certificate"`
+	TLSServerName types.String `tfsdk:"tls_server_name"`
 	Site          types.String `tfsdk:"site"`
 
 	OpenAPIClientID     types.String `tfsdk:"openapi_client_id"`
@@ -114,6 +116,14 @@ func (p *OmadaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp
 				MarkdownDescription: "Skip TLS verification of the controller's (typically self-signed) certificate. Defaults to `true`. May also be set via `OMADA_SKIP_TLS_VERIFY`.",
 				Optional:            true,
 			},
+			"ca_certificate": schema.StringAttribute{
+				MarkdownDescription: "PEM certificate(s) the controller's certificate must chain to, instead of the system trust store. For a self-signed controller certificate, give that certificate. Setting it turns verification on, so `skip_tls_verify = true` cannot be combined with it. May also be set via `OMADA_CA_CERTIFICATE`.",
+				Optional:            true,
+			},
+			"tls_server_name": schema.StringAttribute{
+				MarkdownDescription: "Name to check the controller's certificate against when it does not carry the host in `url`, for example a certificate without the controller's IP address. Setting it turns verification on, against `ca_certificate` or else the system trust store, so `skip_tls_verify = true` cannot be combined with it. May also be set via `OMADA_TLS_SERVER_NAME`.",
+				Optional:            true,
+			},
 			"site": schema.StringAttribute{
 				MarkdownDescription: "Default site name used by site-scoped resources when they don't set one explicitly. Defaults to the controller's **primary** site (real sites are often named e.g. `Home`, not `Default`). Controller 6.4 and later no longer report a primary site, so there the default only works when the controller has a single site. May also be set via `OMADA_SITE`.",
 				Optional:            true,
@@ -151,12 +161,30 @@ func (p *OmadaProvider) Configure(ctx context.Context, req provider.ConfigureReq
 		return
 	}
 
-	// Defaults to true — controllers ship self-signed certs.
-	skipTLS := true
+	// An unknown value must not read as "not set": that would connect, and send
+	// the password, without the verification that was asked for.
+	for name, v := range map[string]types.String{"ca_certificate": config.CACertificate, "tls_server_name": config.TLSServerName} {
+		if v.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(pathRoot(name), "Unknown "+name,
+				"The provider cannot verify the controller's certificate before this value is known. "+
+					"Use a value that is known during plan.")
+		}
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	caCertificate := firstNonEmpty(config.CACertificate, os.Getenv("OMADA_CA_CERTIFICATE"))
+	tlsServerName := firstNonEmpty(config.TLSServerName, os.Getenv("OMADA_TLS_SERVER_NAME"))
+
+	// Defaults to true — controllers ship self-signed certs. Giving a CA
+	// certificate or a name to expect is asking for verification.
+	skipTLS := caCertificate == "" && tlsServerName == ""
 	if !config.SkipTLSVerify.IsNull() {
 		skipTLS = config.SkipTLSVerify.ValueBool()
 	} else if v := os.Getenv("OMADA_SKIP_TLS_VERIFY"); v == "false" || v == "0" {
 		skipTLS = false
+	} else if v == "true" || v == "1" {
+		skipTLS = true
 	}
 
 	// Empty site means "use the controller's primary site" — resolved lazily by
@@ -205,6 +233,8 @@ func (p *OmadaProvider) Configure(ctx context.Context, req provider.ConfigureReq
 		OpenAPIClientSecret: openAPISecret,
 		PreferOpenAPI:       preferOpenAPI,
 		SkipTLSVerify:       skipTLS,
+		CACertificate:       caCertificate,
+		TLSServerName:       tlsServerName,
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to connect to the Omada controller", err.Error())
