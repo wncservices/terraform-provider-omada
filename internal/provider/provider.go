@@ -298,6 +298,7 @@ func (p *OmadaProvider) Resources(_ context.Context) []func() resource.Resource 
 		NewGatewayResource,
 		NewSSHSettingsResource,
 		NewDot1XResource,
+		NewDot1XPortsResource,
 		NewMACAuthResource,
 		NewSNMPResource,
 		NewUPnPResource,

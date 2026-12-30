@@ -36,6 +36,11 @@ type Client struct {
 	http *http.Client
 	mu   sync.Mutex // guards omadacID + token + TOTP state during (re-)login
 
+	// settingsMu serialises UpdateSetting's read-modify-write. Two resources can
+	// manage the same document (omada_dot1x and omada_dot1x_ports), and Terraform
+	// applies them concurrently.
+	settingsMu sync.Mutex
+
 	omadacID string // controller id, prefixes every /api/v2 path
 	token    string // CSRF token, sent as the Csrf-Token header
 
