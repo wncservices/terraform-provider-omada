@@ -141,6 +141,7 @@ func (r *wirelessResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			},
 			"enterprise_encryption": schema.Int64Attribute{
 				Optional: true, Computed: true,
+				Validators:          []validator.Int64{int64validator.OneOf(1, 3)},
 				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 				MarkdownDescription: "WPA-Enterprise encryption when `security = 2`: 1=auto, 3=AES (default on create).",
 			},
@@ -530,6 +531,21 @@ func applyCreateDefaults(m *wirelessResourceModel) {
 	}
 }
 
+// fillPSKDefaults supplies the pskSetting values an SSID leaving WPA-Enterprise
+// no longer holds. version is the default WPA version of the mode it moves to:
+// PPSK without RADIUS refuses WPA3-SAE.
+func fillPSKDefaults(m *wirelessResourceModel, version int64) {
+	if m.PSKVersion.IsUnknown() {
+		m.PSKVersion = types.Int64Value(version)
+	}
+	if m.PSKEncryption.IsUnknown() {
+		m.PSKEncryption = types.Int64Value(3)
+	}
+	if m.PSKGikRekey.IsUnknown() {
+		m.PSKGikRekey = types.BoolValue(false)
+	}
+}
+
 func (r *wirelessResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan, cfg wirelessResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -559,12 +575,16 @@ func (r *wirelessResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 	applyCreateDefaults(&plan)
+	psk := cfg.PSK.ValueString()
+	if plan.Security.ValueInt64() == ssidSecurityEnterprise {
+		psk = "" // no key in this mode
+	}
 	siteID, err := r.data.client.ResolveSiteID(ctx, r.siteName(plan))
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to resolve site", err.Error())
 		return
 	}
-	created, err := r.data.client.CreateSSID(ctx, siteID, plan.WLANGroupID.ValueString(), r.fields(plan), cfg.PSK.ValueString())
+	created, err := r.data.client.CreateSSID(ctx, siteID, plan.WLANGroupID.ValueString(), r.fields(plan), psk)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to create SSID", err.Error())
 		return
@@ -611,21 +631,17 @@ func (r *wirelessResource) Update(ctx context.Context, req resource.UpdateReques
 	// An SSID coming from WPA-Enterprise has no key or PSK settings left to
 	// preserve, so send them all, and the key even at an unchanged revision.
 	fromEnterprise := state.Security.ValueInt64() == ssidSecurityEnterprise && plan.Security.ValueInt64() == ssidSecurityPersonal
+	if state.Security.ValueInt64() == ssidSecurityEnterprise && plan.Security.ValueInt64() == ssidSecurityPPSK {
+		// PPSK keeps its keys in the profile but needs the same settings.
+		fillPSKDefaults(&plan, 2)
+	}
 	if fromEnterprise {
 		if psk == "" {
 			resp.Diagnostics.AddAttributeError(path.Root("psk"), "Missing PSK",
 				"psk is required when an SSID changes from WPA-Enterprise to WPA-Personal.")
 			return
 		}
-		if plan.PSKVersion.IsUnknown() {
-			plan.PSKVersion = types.Int64Value(4)
-		}
-		if plan.PSKEncryption.IsUnknown() {
-			plan.PSKEncryption = types.Int64Value(3)
-		}
-		if plan.PSKGikRekey.IsUnknown() {
-			plan.PSKGikRekey = types.BoolValue(false)
-		}
+		fillPSKDefaults(&plan, 4)
 	}
 	if !plan.PSKRevision.IsNull() && !fromEnterprise {
 		if plan.PSKRevision.Equal(state.PSKRevision) {
@@ -635,6 +651,9 @@ func (r *wirelessResource) Update(ctx context.Context, req resource.UpdateReques
 				"psk must be supplied when psk_revision changes or is first configured.")
 			return
 		}
+	}
+	if plan.Security.ValueInt64() == ssidSecurityEnterprise {
+		psk = "" // no key in this mode
 	}
 	siteID, err := r.data.client.ResolveSiteID(ctx, r.siteName(plan))
 	if err != nil {
@@ -695,6 +714,14 @@ func (r *wirelessResource) planSecurityMode(ctx context.Context, req resource.Mo
 	}
 	if !enterprise {
 		return
+	}
+	// The controller holds no PSK settings for WPA-Enterprise, so a configured
+	// one would read back as zero and end the apply in an inconsistent result.
+	for _, name := range []string{"psk_version", "psk_encryption", "psk_gik_rekey"} {
+		if !configIsNull(ctx, req, resp, name) {
+			resp.Diagnostics.AddAttributeError(path.Root(name), "PSK attribute with WPA-Enterprise",
+				name+" does not apply to security = 2. Remove it.")
+		}
 	}
 	if (req.State.Raw.IsNull() || changed) && configIsNull(ctx, req, resp, "radius_profile_id") {
 		resp.Diagnostics.AddAttributeError(path.Root("radius_profile_id"), "Missing radius_profile_id",

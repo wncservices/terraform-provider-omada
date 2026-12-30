@@ -91,6 +91,14 @@ func TestAccWirelessNetworkResourceEnterprise(t *testing.T) {
 					checkStoredWPA(t, srv.URL, map[string]any{"radiusProfileId": "radius-1", "gikRekeyEnable": false}),
 				),
 			},
+			{ // WPA-Enterprise to PPSK has to refill the PSK settings too
+				Config: enterpriseSSID(srv.URL, "  security = 4\n  ppsk_profile_id = \"ppsk-1\""),
+				Check:  resource.TestCheckResourceAttr("omada_wireless_network.corp", "psk_version", "2"),
+			},
+			{ // a key left in the config is not used
+				Config: enterpriseSSID(srv.URL, ent+"\n  psk = \"example-key-123\""),
+				Check:  checkStoredWPA(t, srv.URL, map[string]any{"radiusProfileId": "radius-1"}),
+			},
 			{
 				Config:           enterpriseSSID(srv.URL, ent),
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
@@ -108,6 +116,10 @@ func TestAccWirelessNetworkResourceEnterpriseValidation(t *testing.T) {
 			{
 				Config:      enterpriseSSID(srv.URL, "  security = 2"),
 				ExpectError: regexp.MustCompile(`radius_profile_id is required`),
+			},
+			{
+				Config:      enterpriseSSID(srv.URL, "  security = 2\n  radius_profile_id = \"radius-1\"\n  psk_version = 4"),
+				ExpectError: regexp.MustCompile(`psk_version does not apply`),
 			},
 			{
 				Config:      enterpriseSSID(srv.URL, `  psk = "example-key-123"`+"\n"+`  radius_profile_id = "radius-1"`),
