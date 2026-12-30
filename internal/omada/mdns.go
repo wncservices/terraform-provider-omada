@@ -108,7 +108,7 @@ func (c *Client) GetMDNS(ctx context.Context, siteID, id string) (*MDNSReflector
 			return &rules[i], nil
 		}
 	}
-	return nil, fmt.Errorf("mdns rule %q not found on site %q", id, siteID)
+	return nil, fmt.Errorf("mdns rule %q on site %q: %w", id, siteID, ErrNotFound)
 }
 
 // CreateMDNS creates a rule (null result → resolved by name).

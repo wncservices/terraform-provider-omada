@@ -6,6 +6,7 @@ package omada
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -24,6 +25,11 @@ import (
 // confirmed against a live controller before it is the default (AGENTS.md:
 // provisional mappings), and this provider configures the network it runs
 // over.
+
+// ErrNotFound marks an object that a successful read did not return, as opposed
+// to a read that failed. Only the former means the object is gone from the
+// controller.
+var ErrNotFound = errors.New("not found")
 
 // UsesOpenAPI reports whether resources with an Open API mapping go there.
 func (c *Client) UsesOpenAPI() bool {

@@ -152,12 +152,13 @@ func (c *Client) GetDHCPReservationByMAC(ctx context.Context, siteID, mac string
 			return &items[i], nil
 		}
 	}
-	return nil, fmt.Errorf("dhcp reservation for %q not found", want)
+	return nil, fmt.Errorf("dhcp reservation for %q: %w", want, ErrNotFound)
 }
 
 // CreateDHCPReservation adds a reservation. The controller answers with the new
 // id, but this resolves the stored object by MAC so the caller always gets the
-// canonical values back.
+// canonical values back. A reservation returned together with an error was
+// created but could not be named.
 func (c *Client) CreateDHCPReservation(ctx context.Context, siteID string, d DHCPReservation) (*DHCPReservation, error) {
 	d.ID = ""
 	d.MAC = NormalizeMAC(d.MAC)
@@ -173,9 +174,13 @@ func (c *Client) CreateDHCPReservation(ctx context.Context, siteID string, d DHC
 		return got, err
 	}
 	if err := c.renameDHCPClient(ctx, siteID, d.MAC, d.Name, got.Name); err != nil {
-		return nil, err
+		return got, err // it exists, so the caller must still record it
 	}
-	return c.GetDHCPReservationByMAC(ctx, siteID, d.MAC)
+	named, err := c.GetDHCPReservationByMAC(ctx, siteID, d.MAC)
+	if err != nil {
+		return got, err
+	}
+	return named, nil
 }
 
 // UpdateDHCPReservation updates the reservation keyed by mac. The key is the

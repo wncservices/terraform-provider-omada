@@ -72,7 +72,7 @@ func (c *Client) GetStaticRoute(ctx context.Context, siteID, id string) (*Static
 			return &routes[i], nil
 		}
 	}
-	return nil, fmt.Errorf("static route %q not found on site %q", id, siteID)
+	return nil, fmt.Errorf("static route %q on site %q: %w", id, siteID, ErrNotFound)
 }
 
 // CreateStaticRoute creates a route (null result → resolved by name).

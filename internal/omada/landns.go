@@ -59,7 +59,7 @@ func (c *Client) GetLanDNS(ctx context.Context, siteID, id string) (*LanDNS, err
 			return &recs[i], nil
 		}
 	}
-	return nil, fmt.Errorf("lan dns %q not found on site %q", id, siteID)
+	return nil, fmt.Errorf("lan dns %q on site %q: %w", id, siteID, ErrNotFound)
 }
 
 // CreateLanDNS creates a record. The controller returns an empty result on
