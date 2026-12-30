@@ -2,13 +2,13 @@ terraform {
   required_providers {
     omada = {
       source  = "wncservices/omada"
-      version = "~> 0.6"
+      version = "~> 0.16"
     }
   }
 }
 
-# Any attribute may also be supplied via env: OMADA_URL / OMADA_USERNAME /
-# OMADA_PASSWORD / OMADA_SITE / OMADA_SKIP_TLS_VERIFY.
+# Every attribute also has an environment variable, e.g. OMADA_URL,
+# OMADA_USERNAME and OMADA_PASSWORD. Each is named in the schema below.
 provider "omada" {
   url      = "https://10.0.0.2:443" # controller LAN URL
   username = var.omada_username

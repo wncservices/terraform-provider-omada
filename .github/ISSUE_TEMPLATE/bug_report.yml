@@ -18,7 +18,7 @@ body:
     attributes:
       label: Provider version
       description: The `version` pinned in your `required_providers` block, or `dev_overrides` + commit SHA if running from source.
-      placeholder: "0.10.2"
+      placeholder: "0.16.0"
     validations:
       required: true
 

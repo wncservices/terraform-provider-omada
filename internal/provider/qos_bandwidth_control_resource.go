@@ -62,8 +62,8 @@ func (r *qosBandwidthControlResource) Schema(_ context.Context, _ resource.Schem
 			"site_id": schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"wan": schema.StringAttribute{
 				Required: true,
-				MarkdownDescription: "WAN interface id, in the controller's `1_<hex>` form — the same identifier " +
-					"`omada_disable_nat.interface` takes. Changing it forces replacement.",
+				MarkdownDescription: "WAN interface id, in the controller's `1_<hex>` form — `port_uuid` in the " +
+					"`omada_wan` data source. Changing it forces replacement.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"enable": schema.BoolAttribute{

@@ -37,9 +37,10 @@ make test             # unit tests (no controller needed)
 
 ### Trying it against a real controller before publishing
 
-Point Terraform at your local build via `dev_overrides` (see README → Local
-development). Then set `OMADA_URL` / `OMADA_USERNAME` / `OMADA_PASSWORD` and run
-`terraform plan` in a scratch config — no `terraform init` under dev_overrides.
+Point Terraform at your local build via `dev_overrides` (see
+[`DESIGN.md` §4.1](DESIGN.md#41-running-against-a-real-controller)).
+Then set `OMADA_URL` / `OMADA_USERNAME` / `OMADA_PASSWORD` and run `terraform plan`
+in a scratch config — no `terraform init` under dev_overrides.
 
 ### Cloud agent notes
 
@@ -52,8 +53,7 @@ development). Then set `OMADA_URL` / `OMADA_USERNAME` / `OMADA_PASSWORD` and run
 ```sh
 make build     # go build -> ./terraform-provider-omada
 make test      # unit tests
-make testacc   # acceptance tests (TF_ACC=1). Uses the in-test mock controller;
-               # set OMADA_* to point at a real controller instead.
+make testacc   # acceptance tests (TF_ACC=1) against the in-process mock controller
 make lint      # golangci-lint run
 make docs      # regenerate docs/ from schema + examples/ (tfplugindocs)
 make fmt       # gofmt -s -w

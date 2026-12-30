@@ -5,6 +5,7 @@ subcategory: ""
 description: |-
   Manages a LAN network (VLAN) on the Omada controller, including its DHCP server, DHCP options and per-VLAN switching/security toggles.
   Unset attributes keep their current controller value, and derived fields (address-pool ranges, counters) are preserved on update.
+  ~> Creating an interface network needs Open API credentials (openapi_client_id / openapi_client_secret), gateway_subnet and interface_ids. A vlan network, and import, read, update and delete of either kind, do not.
 ---
 
 # omada_network (Resource)
@@ -13,16 +14,21 @@ Manages a LAN network (VLAN) on the Omada controller, including its DHCP server,
 
 Unset attributes keep their current controller value, and derived fields (address-pool ranges, counters) are preserved on update.
 
+~> **Creating an `interface` network needs Open API credentials** (`openapi_client_id` / `openapi_client_secret`), `gateway_subnet` and `interface_ids`. A `vlan` network, and import, read, update and delete of either kind, do not.
+
 ## Example Usage
 
 ```terraform
+# A routed VLAN. Creating one needs the provider's Open API credentials.
 resource "omada_network" "iot" {
   name           = "IoT"
   vlan_id        = 30
   gateway_subnet = "10.10.30.1/24"
-  dhcp_enabled   = true
-  dhcp_start     = "10.10.30.100"
-  dhcp_end       = "10.10.30.250"
+  # Read these from an existing network, e.g. its state after import.
+  interface_ids = ["2_e5f6a7b8c9d04e1fa2b3c4d5e6f70819"]
+  dhcp_enabled  = true
+  dhcp_start    = "10.10.30.100"
+  dhcp_end      = "10.10.30.250"
   # site is optional — defaults to the controller's primary site.
 }
 
@@ -71,7 +77,7 @@ resource "omada_network" "cameras" {
 - `fast_leave_enable` (Boolean) IGMP fast-leave.
 - `gateway_subnet` (String) Gateway IP + subnet in CIDR, e.g. `10.10.30.1/24`. Only for `interface` networks.
 - `igmp_snoop_enable` (Boolean) IGMP snooping.
-- `interface_ids` (List of String) Gateway LAN interface IDs this network attaches to.
+- `interface_ids` (List of String) Gateway LAN interface IDs this network attaches to. Required to create an `interface` network; read them from an existing network, e.g. from its state after `terraform import`.
 - `ipv6` (Attributes) IPv6 configuration for the network. Omitting `proto`/`rdnss`/`ra` and setting `enable = false` matches a disabled network exactly (the controller reports no other keys at all in that state). Only the "Get from Prefix Delegation" mode (`proto = "rdnss"`) is verified against a live controller; the other IPv6 Interface Type modes the UI offers (DHCPv6, SLAAC+Stateless DHCP, Pass-Through) use payload shapes this attribute does not model. (see [below for nested schema](#nestedatt--ipv6))
 - `isolation` (Boolean) Isolate this network from other LANs (guest isolation).
 - `mld_snoop_enable` (Boolean) MLD snooping (IPv6).

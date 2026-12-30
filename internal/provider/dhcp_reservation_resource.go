@@ -87,7 +87,7 @@ func (r *dhcpReservationResource) Schema(_ context.Context, _ resource.SchemaReq
 				},
 			},
 			"ip":   schema.StringAttribute{Required: true, MarkdownDescription: "Address to reserve. Must sit inside the network's subnet."},
-			"name": schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "Display name for the reservation."},
+			"name": schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "Display name. The controller stores it as the client's name, so changing it renames the client."},
 			"enable": schema.BoolAttribute{
 				Optional: true, Computed: true, Default: booldefault.StaticBool(true),
 				MarkdownDescription: "Whether the reservation is active.",

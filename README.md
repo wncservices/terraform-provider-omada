@@ -13,7 +13,7 @@ terraform {
   required_providers {
     omada = {
       source  = "wncservices/omada"
-      version = "~> 0.10"
+      version = "~> 0.16"
     }
   }
 }
@@ -46,7 +46,7 @@ and in [`docs/`](docs/).
 | | |
 |---|---|
 | Terraform | **≥ 1.11** — required for write-only attributes; see [Secrets](#secrets) |
-| Omada controller | v6.x (validated against v6.2) |
+| Omada controller | v6.x (validated mainly against v6.2; parts also on v5.15, v6.3 and v6.4) |
 
 ## Authentication
 
@@ -61,6 +61,10 @@ export OMADA_PASSWORD="…"
 Creating a dedicated admin account is worth the two minutes: it keeps the
 controller's audit log readable, and it lets you revoke Terraform's access
 without disturbing anyone else's.
+
+If the controller enforces two-factor authentication, set `totp_secret`
+(`OMADA_TOTP_SECRET`) to the account's authenticator-app secret. Emailed codes
+cannot be automated.
 
 Controllers usually serve a self-signed certificate, so `skip_tls_verify`
 defaults to **`true`**. That is a pragmatic default rather than a good one — it
@@ -92,8 +96,9 @@ controller authenticates independently of the admin login:
 
 | Needs Open API credentials | Notes |
 |---|---|
-| `omada_network` **create** | import, read, update and delete work without them |
-| `omada_switch_port` | the web API has no writable per-port route |
+| `omada_network` **create** | only for `purpose = "interface"`; everything else works without them |
+| `omada_switch_port` **write** | not needed on v5.x controllers, which accept the write on the web API |
+| `omada_ppsk_profile` | served *only* on the Open API, so even a refresh needs them |
 | `omada_iot_radio` | served *only* on the Open API, so even a refresh needs them |
 
 Register an application under *Settings → Platform Integration → Open API* on the
@@ -109,6 +114,11 @@ provider "omada" {
 or `OMADA_OPENAPI_CLIENT_ID` / `OMADA_OPENAPI_CLIENT_SECRET`. The admin username
 and password do **not** grant Open API access — the controller refuses a web
 session there with `-44116`. Everything else works without them.
+
+With these set, `prefer_openapi = true` (`OMADA_PREFER_OPENAPI`) also moves
+`omada_lan_dns`, `omada_static_route`, `omada_mdns_reflector` and
+`omada_dhcp_reservation` to the Open API. It is experimental and off by default;
+IDs and state do not change.
 
 ## Adopting an existing controller
 
@@ -132,7 +142,7 @@ omitting it leaves that attribute unset in the imported state.
 ## Secrets
 
 Every secret this provider accepts — the WiFi `psk`, the captive-portal
-`password`, a RADIUS `shared_secret`, the SNMP community string and v3 password,
+`password`, a RADIUS `shared_secret`, a PPSK entry's `key`, the SNMP community string and v3 password,
 and the IoT radio `passcode` — is a Terraform **write-only** attribute. Values
 are sent to the controller on apply and never written to state or plan files.
 
@@ -180,7 +190,7 @@ What this provider deliberately does not do, or cannot yet:
 
 A complete audit — every configuration endpoint found on a controller, and
 whether it is managed, blocked, or out of scope — is in
-[`DESIGN.md`](DESIGN.md#5-whats-left).
+[`DESIGN.md`](DESIGN.md#5-whats-left--the-road-to-complete).
 
 ## How this provider talks to the controller
 
@@ -194,8 +204,8 @@ deliberate: it is the only surface with full configuration coverage, including
 the gateway and firewall settings that other providers omit.
 
 The practical consequence is that behaviour here is established empirically
-rather than from a specification. Resources are validated against a live v6.2
-controller in a dedicated test environment, and **anything that could not be
+rather than from a specification. Resources are validated against a live
+controller, mostly v6.2, in a dedicated test environment, and **anything that could not be
 exercised there is called out** — in [Limitations](#limitations) above, and in
 the affected resource's own documentation. Where the provider says a write verb
 is "inferred", it means exactly that.

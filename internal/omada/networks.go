@@ -215,7 +215,7 @@ func (c *Client) CreateNetwork(ctx context.Context, siteID string, fields map[st
 	if ifaces, ok := seed["interfaceIds"].([]string); !ok || len(ifaces) == 0 {
 		return nil, fmt.Errorf("creating network %q: interface_ids must list at least one LAN "+
 			"interface — the controller refuses a network that is not bound to one (-33515). "+
-			"Copy the ids from an existing network via the omada_networks data source", name)
+			"Read the ids from an existing network, e.g. from its state after terraform import", name)
 	}
 
 	path := c.OpenAPIPathVersion(2, siteID, "/lan-networks")

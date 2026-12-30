@@ -51,7 +51,7 @@ resource "omada_qos_bandwidth_control" "wan" {
 - `direction` (Number) Controller enum for the direction shaped. The UI writes `2`.
 - `in_bandwidth` (Number) Downstream link rate, in kbps (e.g. `1000000` for 1 Gbps).
 - `out_bandwidth` (Number) Upstream link rate, in kbps.
-- `wan` (String) WAN interface id, in the controller's `1_<hex>` form — the same identifier `omada_disable_nat.interface` takes. Changing it forces replacement.
+- `wan` (String) WAN interface id, in the controller's `1_<hex>` form — `port_uuid` in the `omada_wan` data source. Changing it forces replacement.
 
 ### Optional
 
