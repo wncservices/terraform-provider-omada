@@ -934,6 +934,17 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 			}
 			// Controller 6.3.0.111 (issue #90): a create that omits any of
 			// these fails with a bare -1001 or "<field> should not be null".
+			// Controller 6.4.0.53: a WPA-Enterprise SSID carries wpaSetting instead
+			// of pskSetting, and a create without gikRekeyEnable is refused.
+			if in["security"] == float64(2) {
+				wpa, _ := in["wpaSetting"].(map[string]any)
+				if wpa == nil || wpa["radiusProfileId"] == nil || wpa["gikRekeyEnable"] == nil {
+					writeEnvelope(w, -1, "General error.", nil)
+					return
+				}
+				wpa["mode"] = float64(0)
+				delete(in, "pskSetting")
+			}
 			ps, _ := in["pskSetting"].(map[string]any)
 			for _, key := range []string{"wlanScheduleEnable", "macFilterEnable", "pmfMode"} {
 				if in[key] == nil {
@@ -942,7 +953,7 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 				}
 			}
 			for _, key := range []string{"versionPsk", "encryptionPsk", "gikRekeyPskEnable"} {
-				if ps == nil || ps[key] == nil {
+				if in["security"] != float64(2) && (ps == nil || ps[key] == nil) {
 					writeEnvelope(w, -1001, "Invalid request parameters.", nil)
 					return
 				}
@@ -991,6 +1002,28 @@ func newMockController(t *testing.T, opts ...mockOption) *httptest.Server {
 			if msg := ppskSSIDError(in); msg != "" {
 				writeEnvelope(w, -33235, msg, nil)
 				return
+			}
+			// Controller 6.4.0.53: a WPA-Personal SSID needs the whole pskSetting,
+			// and PPSK is assumed to need all of it but the key,
+			// which one coming from WPA-Enterprise no longer holds.
+			if in["security"] == float64(3) || in["security"] == float64(4) {
+				ps, _ := in["pskSetting"].(map[string]any)
+				keys := []string{"versionPsk", "encryptionPsk", "gikRekeyPskEnable"}
+				if in["security"] == float64(3) {
+					keys = append(keys, "securityKey")
+				}
+				for _, key := range keys {
+					if ps == nil || ps[key] == nil {
+						writeEnvelope(w, -1001, "Invalid request parameters.", nil)
+						return
+					}
+				}
+			}
+			// Like the controller, drop the settings of the mode an SSID left.
+			if in["security"] == float64(2) {
+				delete(in, "pskSetting")
+			} else {
+				delete(in, "wpaSetting")
 			}
 			in["id"] = id
 			ssids[id] = in

@@ -453,7 +453,7 @@ live** once writes are confirmed too.
 | `omada_mdns_reflector` | CRUD | live · Open API: live | dual-surface (§2.7c); Open API updates with `PATCH` and keeps `profileIds` at the top level |
 | `omada_mdns_profile` | CRUD | live, see §5.3 | separate collection (`/setting/profiles/mdns`) from the reflector rules; controller caps custom profiles per site (5 on dev hardware), reported as `mdnsCustomMaxProfileNum` |
 | `omada_port_profile` | CRUD | live · subset | STP block deep-merged; on v5, create fills in five fields v5.15 will not leave null |
-| `omada_wireless_network` | CRUD | live · subset | `psk` write-only; `vlan_enable` needs `lan_network_id` — see §5.3; `security = 4` + `ppsk_profile_id` (PPSK without RADIUS) **provisional**: `ppskSetting.ppskProfileId` is the Open API spec's name, unconfirmed on the web API |
+| `omada_wireless_network` | CRUD | live · subset | `psk` write-only; `vlan_enable` needs `lan_network_id` — see §5.3; `security = 2` + `radius_profile_id` (WPA-Enterprise): create and update accepted by a 6.4.0.53 software controller with no devices adopted, client sign-in untested; `security = 4` + `ppsk_profile_id` (PPSK without RADIUS) **provisional**: `ppskSetting.ppskProfileId` is the Open API spec's name, unconfirmed on the web API |
 | `omada_static_route` | CRUD | live · Open API: live | update is `PUT` (`PATCH` → `-1600`); dual-surface (§2.7c), `/routing/static-routings` there |
 | `omada_portal` | CRUD | live · subset | write-only `password`; bare-array list; PATCH RMW |
 | `omada_vpn` | CRUD | **read live, writes inferred** | see §5.2 |
