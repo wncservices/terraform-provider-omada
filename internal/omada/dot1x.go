@@ -6,6 +6,7 @@ package omada
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -109,12 +110,18 @@ func dot1xSwitchesPayload(sel map[string]Dot1XSwitchPorts) []any {
 }
 
 // keepDot1XPorts carries the current selection into an update of the document's
-// other settings.
+// other settings. A controller that does not serve the candidates list cannot
+// report a selection to carry over; the update goes ahead without one there, so
+// that omada_dot1x keeps working on it.
 func keepDot1XPorts(ctx context.Context, c *Client, siteID string, body map[string]any) error {
 	if _, ok := body["switches"]; ok {
 		return nil
 	}
 	cur, err := c.ListDot1XPorts(ctx, siteID)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Code == errUnsupportedPath {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

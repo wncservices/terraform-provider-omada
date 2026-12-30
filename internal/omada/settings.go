@@ -149,6 +149,9 @@ func (c *Client) UpdateSetting(ctx context.Context, siteID string, doc SettingDo
 	if len(fields) == 0 {
 		return nil
 	}
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+
 	cur, err := c.GetSetting(ctx, siteID, doc)
 	if err != nil {
 		return err
